@@ -1667,6 +1667,7 @@ fn the_weather_changes_the_drag_the_scripts_give() {
 }
 
 mod resistance;
+mod standing;
 
 /// A tyre that leaves the ground or is put down anew starts without a lagging contact patch.
 #[test]
