@@ -76,6 +76,14 @@ describe historical releases and do not apply to current builds.
 
 ### Fixes
 
+- **Realistic road physics: a bus tyre grips sideways as stiffly as a measured one**: a tyre's
+  cornering stiffness came from the axle's rated force and was about twice a measured bus
+  tyre's, so a bus took up a slip angle too sharply and settled into a curve too quickly.
+  A tyre now builds 9 times its load under the empty bus per radian of slip, between what a
+  bus tyre measures on its own and what a whole bus does with its steering's and axles' give.
+  With passengers it gains less than the load: at its rated load, which a full bus brings,
+  about 7.8 times it, and past a third more nothing more at all. A lightly loaded wheel has
+  proportionally less. With Realistic road physics off nothing changes.
 - **Blank lines in `registrations.txt` now give a blank number plate**: a whitespace-only line
   is a selectable empty plate in the vehicle menu and leaves a free-registration vehicle's
   plate empty, as in OMSI

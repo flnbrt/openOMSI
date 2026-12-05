@@ -1161,12 +1161,9 @@ impl RigidBody {
             let v_pt = self.velocity + omega_world.cross(c.r);
             let (v_lat, v_lng) = (v_pt.dot(c.right), v_pt.dot(c.fwd));
             let w = &mut self.wheels[i];
-            // the tyre's stiffness across: Cα = tyre::CORNERING x load, less than in proportion to the
-            // load (a tyre loaded far beyond what it was built for gives less per newton)
+            // the tyre's stiffness across (see `tyre::cornering_stiffness`)
             let n_tyre = c.grip;
-            let rated = w.max_force.max(1.0);
-            let c_alpha =
-                tyre::CORNERING * n_tyre * (rated / n_tyre.max(0.2 * rated)).powf(0.15).min(1.5);
+            let c_alpha = tyre::cornering_stiffness(n_tyre, w.rest_load);
             let sigma = tyre::RELAXATION * w.radius.max(0.2);
             let k_y = c_alpha / sigma;
             // damping: critical for the vehicle's share at this tyre, at a standstill only

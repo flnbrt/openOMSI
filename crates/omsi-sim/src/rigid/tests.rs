@@ -1757,6 +1757,60 @@ fn a_bus_understeers_as_it_speeds_up() {
     }
 }
 
+/// A bus rolling slightly sideways is straightened by its tyres at their cornering stiffness:
+/// the speed across fades at Cα / load x g / v, 9 per radian of a bus tyre standing under the
+/// empty bus (see `tyre::CORNERING`). A full bus brings the tyre to its rated load, where it
+/// gives less per newton; past a third more than that, nothing more at all.
+#[test]
+fn a_bus_tyre_corners_at_nine_per_radian() {
+    let mut rb = realistic_body();
+    rb.place(DVec3::ZERO, 0.0);
+    let g = road(1e9, 0.0);
+    run(&mut rb, 2.0, 0.0, 0.0, &g);
+    let v = 20.0;
+    let (fwd, right) = (
+        rb.orientation.mul_vec3(Vec3::Y),
+        rb.orientation.mul_vec3(Vec3::X),
+    );
+    rb.velocity = fwd * v + right * 0.1;
+    for w in rb.wheels.iter_mut() {
+        w.spin = v / w.radius;
+    }
+    let radius = rb.wheels.iter().find(|w| w.driven).unwrap().radius;
+    let mut across = Vec::new();
+    for _ in 0..48 {
+        let torque = ((v - rb.forward_speed()) * rb.mass * 2.0 + rb.rolling_resistance) * radius;
+        rb.step(1.0 / 120.0, torque, &[0.0; 4], 0.0, &g);
+        across.push(rb.velocity.dot(rb.orientation.mul_vec3(Vec3::X)));
+    }
+    // past the tyres' relaxation (0.02 s at this speed), over 0.2 s
+    let (a, b) = (across[11], across[35]);
+    let per_radian = (a / b).ln() / 0.2 * v / 9.81;
+    assert!(
+        (8.0..10.0).contains(&per_radian),
+        "{per_radian} per radian ({a} -> {b} m/s across)"
+    );
+    let c = |x: f32| super::tyre::cornering_stiffness(x * 30_000.0, 30_000.0) / 30_000.0;
+    assert!((c(1.0) - 9.0).abs() < 1e-3, "{}", c(1.0));
+    assert!(
+        c(1.2) > c(1.0) && c(1.2) < 1.2 * c(1.0),
+        "{} {}",
+        c(1.0),
+        c(1.2)
+    );
+    // a full bus: the tyre at its rated load, 8.8 per newton on the bench there in proportion
+    // to the 10.2 it gives at the empty bus's load (Balderas and Fancher 1988, tyre 1)
+    let full = 1.0 / super::tyre::RATED_SHARE;
+    let per_newton = c(full) / full;
+    assert!((7.6..8.0).contains(&per_newton), "{per_newton} per newton");
+    // nothing past 1.34 times the rated load, in proportion below a third of it
+    assert!((c(2.5) - c(1.34 * full)).abs() < 1e-2 && c(1.3 * full) > c(full));
+    assert!(
+        (c(0.4) / 0.4 - c(0.2) / 0.2).abs() < 1e-3,
+        "in proportion below a third of the rated load"
+    );
+}
+
 /// A bus on a road that falls away sideways stays where it is: the tyres hold it across.
 #[test]
 fn the_tyres_hold_a_parked_bus_on_a_cross_slope() {

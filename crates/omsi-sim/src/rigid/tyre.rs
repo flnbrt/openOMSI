@@ -3,9 +3,42 @@
 
 use super::*;
 
-/// A truck tyre's cornering stiffness per newton of load (1/rad): 8-10 for radial bus and
-/// truck tyres (0.15 rad of slip angle peaks the force at 1.2 times the load x grip).
-pub(super) const CORNERING: f32 = 14.0;
+/// A bus tyre's cornering stiffness per newton of load at the load it stands under empty
+/// (1/rad), the lumped value of the axle. New radial truck tyres on the bench give 8.8 per
+/// newton at their rated load (Balderas and Fancher 1988, tyre 1), about 10 at the load an
+/// empty city bus puts on them (see [`RATED_SHARE`]); 6.4-8.4 at the rated load in the UMTRI
+/// Factbook 1986 (Fig. 2.1.10); a third of the tread left adds about 2.3 (Factbook). A whole
+/// 12 m bus fitted to step steers gave 5.4 front and 6.1 rear (Yu 2007), with the steering's
+/// and the axles' give in it, which the body here does not have: 9 lies between the two.
+pub(super) const CORNERING: f32 = 9.0;
+
+/// The share of its rated load a tyre carries under the empty bus, one value for every bus: the
+/// MAN A21's own. Its 275/70 R22.5 150/145 J tyres are rated 3350 kg single and 2900 kg dual
+/// (load indices 150 and 145: Bohnenkamp's data sheet for the size, Bridgestone's and ZC
+/// Rubber's load and inflation tables), and the bus (12 t, wheelbase 5.81 m, centre of gravity
+/// 2.09 m ahead of the rear axle) puts 2160 kg on each front one and 1920 kg on each rear one:
+/// 0.645 and 0.66. For other buses an estimate: a city bus's empty tyres at about two thirds
+/// of their rating, a full one's at about their rating.
+pub(super) const RATED_SHARE: f32 = 0.65;
+
+/// The cornering stiffness (N/rad) of a tyre under `load` (N) that stands under `rest` with the
+/// bus empty: `CORNERING` x `rest` there. Along its rated load R = `rest` / `RATED_SHARE` it
+/// follows Balderas and Fancher 1988, tyre 1 (between a third and one and a half times R:
+/// Cα / Cα_R = 1 + 0.471 (x - 1) - 0.697 (x - 1)² of x = load / R, one tyre's measurement;
+/// Hjort 2021 found it falling less above the load): rising less than the load, and not at
+/// all past 1.34 R. Below a third of R, in proportion to the load. Before, 14 x the load x
+/// (rated / load)^0.15 rose with every newton beyond the rating.
+pub(super) fn cornering_stiffness(load: f32, rest: f32) -> f32 {
+    let rest = if rest > 1.0 { rest } else { load.max(1.0) };
+    let shape = |x: f32| 1.0 + 0.471 * (x - 1.0) - 0.697 * (x - 1.0) * (x - 1.0);
+    let x = load.max(0.0) / rest * RATED_SHARE;
+    let g = if x < 0.33 {
+        shape(0.33) * x / 0.33
+    } else {
+        shape(x.min(1.338))
+    };
+    CORNERING * rest * g / shape(RATED_SHARE)
+}
 /// The tyre's relaxation length in tyre radii: about 0.5-1 m on a truck tyre.
 pub(super) const RELAXATION: f32 = 0.9;
 
