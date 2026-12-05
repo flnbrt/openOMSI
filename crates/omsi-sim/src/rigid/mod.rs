@@ -21,12 +21,13 @@
 //! NL202's level control even pumps its bellows until the compression reads 0.105 m.
 
 use crate::collision::Obb;
-use glam::{DVec2, DVec3, Quat, Vec2, Vec3};
+use glam::{DVec2, DVec3, Mat3, Quat, Vec2, Vec3};
 use omsi_vehicle::Vehicle;
 
 mod body;
 pub mod load;
 pub mod realism;
+mod sway;
 #[cfg(test)]
 mod tests;
 mod tyre;
@@ -634,6 +635,12 @@ pub struct RigidBody {
     /// The body as its file made it, before the people aboard were put in (see
     /// `RigidBody::set_load`); None while nothing was ever loaded.
     pub unloaded: Option<load::Unloaded>,
+    /// The tilt of the road under the standing wheels at the last substep, and which wheels
+    /// stood (see `sway`).
+    pub road_tilt: Option<(Vec2, u64)>,
+    /// `[body_damping_off]`: with Realistic road physics only the vehicle's own dampers damp
+    /// its body's sway (see `sway`); OMSI 2's model damps it as Omsi.exe does all the same.
+    pub own_damping: bool,
 }
 
 static REALISTIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

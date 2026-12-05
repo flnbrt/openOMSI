@@ -168,6 +168,8 @@ impl RigidBody {
             road_s: 0.0,
             realistic: realistic_default(),
             unloaded: None,
+            road_tilt: None,
+            own_damping: def.body_damping_off,
         }
     }
 
@@ -186,6 +188,7 @@ impl RigidBody {
         self.position = origin + self.orientation.mul_vec3(self.cog).as_dvec3();
         self.velocity = Vec3::ZERO;
         self.omega = Vec3::ZERO;
+        self.road_tilt = None;
         self.spawned_inside = None;
         for w in self.wheels.iter_mut() {
             w.compression = w.rest_compression().min(BUMP);
@@ -370,10 +373,8 @@ impl RigidBody {
             // frames are OMSI's (its options.cfg caps them at 30 a second): taken per frame
             // of this game, a machine drawing 150 frames a second damped the body a fifth as
             // much, and the bus rocked on its springs like a boat. The same damping a second
-            // as OMSI's at 30 frames, however many are drawn:
-            let k = body_damping(self.body_freq, dt / slices as f32);
-            self.omega.x *= k;
-            self.omega.y *= k;
+            // as OMSI's at 30 frames, however many are drawn (the realistic model: `sway`):
+            self.frame_damping(dt / slices as f32);
             // (one impact per obstacle a frame, as a single slice gives)
             for m in self.wheel_impacts.drain(..) {
                 match impacts
@@ -778,6 +779,7 @@ impl RigidBody {
             }
             (force, torque) =
                 self.hold_across(&contacts, &longs, force, torque, rot, body_fwd, towed, h);
+            torque += self.sway_damping(h);
             // integrate
             let along = force.dot(body_fwd);
             let acc =

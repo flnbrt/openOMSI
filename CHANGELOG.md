@@ -26,6 +26,16 @@ describe historical releases and do not apply to current builds.
   high beams on while its key or button is down and restores the previous state on release,
   without taking `F` or the player's `Alt+F` flashlight
   ([#2184](https://github.com/openOMSI-org/openOMSI/issues/2184)).
+- **Realistic road physics: the body no longer hangs back from a kerb or a grade**: the damping
+  that settles a rocking bus as OMSI 2's does was taken from the body's turning against the
+  world, and so held it back as much from following a kerb under one side, a road that banks or
+  a grade as it began as from rocking on its springs, and it swung after them. It now damps the
+  body's roll and pitch against the road its wheels stand on, by as much a second: a rocking bus
+  settles as before, and one whose wheels on one side climb a kerb swings a third less after it.
+  A vehicle whose own dampers are complete can turn that added damping off with the new `.bus`
+  keyword `[body_damping_off]`, and is then damped by its `achse_daempfer` and `[suspension]`
+  alone ([Body damping](docs/SUSPENSION.md#body-damping)). With Realistic road physics off the
+  body moves as in OMSI 2, with or without the keyword.
 - **Opt-in rain reflections for pathless roads and painted asphalt**: `[wet]` in a `.sli` or a texture sidecar gives a sealed surface the same wet sheen and puddles as a pathed road; a paint layer's brush mask weights the film where it opted in, while existing `[moisture]` paint keeps its former film and soil, grass and gravel stay matte
   ([#4323](https://github.com/openOMSI-org/openOMSI/issues/4323)).
 - **Realistic damage**: a vehicle that runs into something now crumples round the blow

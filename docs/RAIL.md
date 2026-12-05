@@ -394,6 +394,10 @@ With it on, everything comes from the vehicle's own file and the map:
 * **Slip-angle tyres.** Side forces come from the slip angle (relaxation length 0.9 tyre radii,
   cornering stiffness 14 per radian of load, friction ellipse with the longitudinal force),
   instead of OMSI's "follows its wheels" rule.
+* **Body damping against the road.** The damping OMSI 2 adds to the body's pitch and roll acts
+  against the road under the wheels: the bus settles as in OMSI 2 and follows a kerb or a grade.
+  A vehicle with `[body_damping_off]` is damped by its own dampers only (see
+  [Body damping](SUSPENSION.md#body-damping)).
 
 For rail vehicles the same setting turns on the pantograph contact and the body on its springs
 (see [Pantographs](#with-realistic-road-physics)).

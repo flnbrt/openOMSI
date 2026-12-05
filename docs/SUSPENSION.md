@@ -61,3 +61,28 @@ the bellows with the time constant `level_time`, so bumps pass by too fast for i
 is compensated. The bellows stiffen with compression.
 
 Scripts still scale the spring rate with `Axle_Springfactor_*`, for kneeling and raising.
+
+## Body damping
+
+OMSI 2 damps every body's pitch and roll a little more than its dampers do. A bus whose file
+dampers alone would let it rock settles because of that. openOMSI keeps it:
+
+- In OMSI 2's model the body's turning is damped as in OMSI 2.
+- With **Realistic road physics** the same damping acts against the road under the wheels. A
+  rocking bus settles as in OMSI 2, and a bus follows a kerb under one side or the start of a
+  grade instead of hanging back from it and swinging after it.
+
+Without a keyword the realistic model therefore adds OMSI 2's damping to the vehicle's own dampers,
+as a damper against the road. Most OMSI 2 buses need it: their `achse_daempfer` alone give them
+about a tenth of critical damping (a ζ of 0.07 to 0.16) and they would rock on.
+
+A vehicle whose own dampers (`achse_daempfer`, the `[suspension]` types) already give it the full
+damping of a real bus, a ζ of about 0.2 to 0.3, should turn the extra damping off. Add to the
+`.bus`:
+
+```text
+[body_damping_off]
+```
+
+With Realistic road physics the body is then damped by its own dampers alone. In OMSI 2's model
+the keyword changes nothing, and OMSI 2 skips it.

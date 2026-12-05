@@ -237,6 +237,11 @@ pub struct Vehicle {
     pub procedural_dirt_off: bool,
     pub procedural_dirt_rate: Option<f32>,
     pub procedural_dirt_box: Option<[f32; 6]>,
+    /// `[body_damping_off]` (openOMSI; OMSI 2 skips it): the vehicle's own dampers
+    /// (`achse_daempfer`, `[suspension]`) are all that damp its body's sway on its springs.
+    /// With Realistic road physics the body then takes none of the damping Omsi.exe adds to
+    /// every body's pitch and roll; in OMSI 2's model the keyword changes nothing.
+    pub body_damping_off: bool,
     /// The `[damage_*]` keywords of the realistic damage (openOMSI; OMSI 2 skips them), see
     /// `damage_spec`.
     pub damage: crate::damage_spec::DamageSpec,
@@ -635,6 +640,7 @@ impl Vehicle {
                     v.damage.read(k2, &mut r);
                 }
                 "procedural_dirt_off" => v.procedural_dirt_off = true,
+                "body_damping_off" => v.body_damping_off = true,
                 "procedural_dirt_rate" => {
                     let x = r.f32();
                     v.procedural_dirt_rate = Some(if x.is_finite() {
@@ -1156,6 +1162,18 @@ mod tests {
         assert!(!plain.procedural_dirt_off);
         assert_eq!(plain.procedural_dirt_rate, None);
         assert_eq!(plain.procedural_dirt_box, None);
+    }
+
+    /// `[body_damping_off]` (openOMSI): the vehicle's own dampers damp its body alone.
+    #[test]
+    fn body_damping_off_keyword() {
+        let v = Vehicle::parse(&CfgFile::from_str(
+            "x.bus",
+            "[body_damping_off]\n\n[mass]\n10\n",
+        ));
+        assert!(v.body_damping_off);
+        let plain = Vehicle::parse(&CfgFile::from_str("x.bus", "[mass]\n10\n"));
+        assert!(!plain.body_damping_off);
     }
 
     #[test]
