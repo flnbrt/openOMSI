@@ -76,6 +76,14 @@ describe historical releases and do not apply to current builds.
 
 ### Fixes
 
+- **Realistic road physics: the strut's damper works between the wheel and the body**: it
+  damped the body's own vertical speed, so the bus floated over a rough road almost untouched
+  and was held back even while it followed a long rise. The damper now works on the speed
+  between the body and its wheel, and the wheel rides the road on its tyre. On cobbles at
+  40 km/h the bus now shakes about twice as hard as before, in the range measured on city
+  buses. A kerb's edge now jolts the body through the damper as well, after the tyre has
+  taken its first edge: climbing a 15 cm kerb at 15 km/h, the jolt is about twice as hard as
+  before. With Realistic road physics off nothing changes.
 - **Blank lines in `registrations.txt` now give a blank number plate**: a whitespace-only line
   is a selectable empty plate in the vehicle menu and leaves a free-registration vehicle's
   plate empty, as in OMSI

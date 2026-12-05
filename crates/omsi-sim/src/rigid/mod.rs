@@ -25,12 +25,14 @@ use glam::{DVec2, DVec3, Quat, Vec2, Vec3};
 use omsi_vehicle::Vehicle;
 
 mod body;
+mod hop;
 pub mod load;
 pub mod realism;
 #[cfg(test)]
 mod tests;
 mod tyre;
 
+pub use hop::WheelHop;
 use tyre::{track_walls, tread_step, tyre_line};
 
 /// How far a wheel may hang below its unloaded position (m).
@@ -42,7 +44,9 @@ pub const BUMP: f32 = 0.24;
 /// damping (N s/m). Taken as massless, the wheel stood wherever the road put it: a bump
 /// shoved it into the arch within a substep, the strut's damper kicked the body into the
 /// air, and the wheel then dropped to its full droop at once - the bus hopped over a
-/// manhole cover with its wheels flicking in and out of the body.
+/// manhole cover with its wheels flicking in and out of the body. (A city bus's unsprung mass
+/// is 0.12 of its sprung mass in Nguyen Van's 2021 bus model, and a bus tyre's vertical
+/// stiffness 900 kN/m in Galfione's 2021 multibody model.)
 const UNSPRUNG: f32 = 0.12;
 const TYRE_K: f32 = 900_000.0;
 const TYRE_C: f32 = 3_000.0;
@@ -203,6 +207,8 @@ pub struct RigidWheel {
     /// Current compression (m, positive = the wheel pushed up into the body) and its rate.
     pub compression: f32,
     pub compression_rate: f32,
+    /// The wheel the realistic strut's damper works against (see `hop`).
+    pub hop: WheelHop,
     /// The compression at which the tyre would just touch the ground, last substep (None
     /// in the air or right after [`RigidBody::place`]).
     pub touch: Option<f32>,

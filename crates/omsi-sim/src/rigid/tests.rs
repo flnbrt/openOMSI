@@ -1536,8 +1536,22 @@ fn realistic_body() -> RigidBody {
     rb
 }
 
-/// A bus at `kmh` over a flat road of `surface` for `secs`: the RMS of the body's vertical
-/// acceleration (m/s²) once it has settled.
+/// ISO 2631-1's weighting Wk of vertical whole-body vibration at `f` (Hz): its band limits
+/// (0.4 and 100 Hz), the acceleration-velocity transition (12.5 Hz, Q 0.63) and the upward
+/// step (2.37 / 3.35 Hz, Q 0.91). 0.482 at 1 Hz, 1.04 at 8 Hz, as the standard's table.
+fn wk(f: f64) -> f64 {
+    let quad = |x: f64, q: f64| (1.0 - x * x).hypot(x / q);
+    let q_b = std::f64::consts::FRAC_1_SQRT_2;
+    let high = (f / 0.4).powi(2) / quad(f / 0.4, q_b);
+    let low = 1.0 / quad(f / 100.0, q_b);
+    let transition = (f / 12.5).hypot(1.0) / quad(f / 12.5, 0.63);
+    let step = quad(f / 2.37, 0.91) / quad(f / 3.35, 0.91) * (2.37f64 / 3.35).powi(2);
+    high * low * transition * step
+}
+
+/// A bus at `kmh` over a flat road of `surface` for `secs`: the weighted RMS of the vertical
+/// acceleration (m/s², ISO 2631-1 Wk) once it has settled, above the front axle where the
+/// driver sits.
 fn vertical_shake(surface: u8, kmh: f32, secs: f32) -> f32 {
     let mut rb = realistic_body();
     rb.place(DVec3::ZERO, 0.0);
@@ -1552,18 +1566,42 @@ fn vertical_shake(surface: u8, kmh: f32, secs: f32) -> f32 {
         w.surface_was = surface;
     }
     let radius = rb.wheels.iter().find(|w| w.driven).unwrap().radius;
+    let front = rb
+        .wheels
+        .iter()
+        .map(|w| w.attach.y)
+        .fold(f32::MIN, f32::max);
+    let seat = Vec3::new(0.0, front, rb.cog.z) - rb.cog;
+    let fs = 120.0;
     let mut samples = Vec::new();
-    for i in 0..(secs * 120.0) as usize {
+    for i in 0..(secs * fs as f32) as usize {
         // hold the speed so the roughness is driven over at the same pace throughout
         let torque = ((v - rb.forward_speed()) * rb.mass * 2.0 + rb.rolling_resistance) * radius;
-        rb.step(1.0 / 120.0, torque, &[0.0; 4], 0.0, &g);
+        let omega = rb.omega;
+        rb.step(1.0 / fs as f32, torque, &[0.0; 4], 0.0, &g);
+        let alpha = (rb.omega - omega) * fs as f32;
+        let at_seat = rb.accel_body + alpha.cross(seat) + rb.omega.cross(rb.omega.cross(seat));
         if i > 120 {
             // (the body's acceleration reads 9.81 standing: what shakes is the deviation)
-            samples.push(rb.accel_body.z as f64);
+            samples.push(at_seat.z as f64);
         }
     }
-    let mean = samples.iter().sum::<f64>() / samples.len() as f64;
-    (samples.iter().map(|a| (a - mean).powi(2)).sum::<f64>() / samples.len() as f64).sqrt() as f32
+    let n = samples.len();
+    let mean = samples.iter().sum::<f64>() / n as f64;
+    // Parseval over the weighted spectrum
+    let mut power = 0.0;
+    for k in 1..n {
+        let w = std::f64::consts::TAU * k as f64 / n as f64;
+        let (re, im) = samples
+            .iter()
+            .enumerate()
+            .fold((0.0, 0.0), |(re, im), (j, a)| {
+                let (s, c) = (w * j as f64).sin_cos();
+                (re + (a - mean) * c, im - (a - mean) * s)
+            });
+        power += (re * re + im * im) * wk(k.min(n - k) as f64 * fs / n as f64).powi(2);
+    }
+    (power.sqrt() / n as f64) as f32
 }
 
 /// Cobbles, a gravel road and a slab road shake a bus - the "road damage has no impact"
@@ -1575,9 +1613,16 @@ fn a_rough_road_shakes_the_bus() {
     let cobbles = vertical_shake(2, 40.0, 8.0);
     let gravel = vertical_shake(5, 40.0, 8.0);
     eprintln!(
-        "vertical shake at 40 km/h (m/s² rms): asphalt {asphalt:.3}, slabs {slabs:.3}, cobbles {cobbles:.3}, gravel {gravel:.3}"
+        "vertical shake at 40 km/h (m/s² Wk rms): asphalt {asphalt:.3}, slabs {slabs:.3}, cobbles {cobbles:.3}, gravel {gravel:.3}"
     );
-    assert!(asphalt < 0.15, "asphalt {asphalt}");
+    // A plausibility range, not a target: two articulated city buses measured 0.24-0.35 m/s²
+    // on asphalt and 0.86-1.45 m/s² on cobblestones (Bochenek 2025, a preprint: Wk-weighted,
+    // at the seat bases, at speeds it does not give), where ISO 2631 calls 0.315-0.63
+    // "a little uncomfortable" and 0.8-1.6 "uncomfortable". Here the same weighting above
+    // the front axle; the asphalt's own unevenness is an estimate. (With the damper on the
+    // body's own speed the bus floated over both: 0.08 and 0.49.)
+    assert!((0.12..0.40).contains(&asphalt), "asphalt {asphalt}");
+    assert!((0.7..1.6).contains(&cobbles), "cobbles {cobbles}");
     assert!(slabs > asphalt * 1.5, "slabs {slabs} asphalt {asphalt}");
     assert!(
         cobbles > asphalt * 2.5,
@@ -1592,6 +1637,53 @@ fn a_rough_road_shakes_the_bus() {
         fast > cobbles,
         "the faster, the harder: {cobbles} at 40 km/h, {fast} at 60 (asphalt {asphalt}, slabs {slabs}, gravel {gravel})"
     );
+}
+
+/// Realistic: the strut's damper works against the wheel, which takes a step in the road on
+/// its tyre and follows the road's long rises; without the setting it sees no wheel at all.
+#[test]
+fn the_realistic_damper_works_against_the_wheel() {
+    let mut rb = realistic_body();
+    rb.place(DVec3::ZERO, 0.0);
+    run(&mut rb, 2.0, 0.0, 0.0, &road(1e9, 0.0));
+    let w0 = rb.wheels[0].clone();
+    assert!(w0.rest_load > 1000.0, "{}", w0.rest_load);
+    let body = (Quat::IDENTITY, Vec3::Z, Vec3::ZERO, Vec3::ZERO, rb.cog);
+    let (k, h) = (250_000.0, 1.0 / 600.0);
+    // the wheel's speed over `n` substeps of a road whose rise under the strut is `rise(i)`
+    let drive = |realistic: bool, n: usize, rise: &dyn Fn(usize) -> f32| {
+        let mut w = w0.clone();
+        w.touch = Some(0.0);
+        w.hop = WheelHop::default();
+        let mut speeds = Vec::new();
+        for i in 0..n {
+            let t = rise(i);
+            speeds.push(w.wheel_speed(realistic, Some(t), body, k, h));
+            w.touch = Some(t);
+        }
+        (speeds, w.hop)
+    };
+    // OMSI 2: none
+    let (off, hop) = drive(false, 60, &|i| 0.05 * (i > 0) as u8 as f32);
+    assert!(off.iter().all(|s| *s == 0.0), "{off:?}");
+    assert_eq!(hop, WheelHop::default());
+    // a 5 cm step within one substep (30 m/s of road): the wheel takes it on its tyre and
+    // rises a small part of that, then comes to rest on top of it
+    let (step, hop) = drive(true, 600, &|i| 0.05 * (i > 0) as u8 as f32);
+    let peak = step.iter().cloned().fold(0.0f32, f32::max);
+    eprintln!(
+        "step: wheel peak {peak:.3} m/s, at rest {:.4} m/s, lag {:.5} m",
+        step[599], hop.lag
+    );
+    assert!(peak > 0.05 && peak < 3.0, "{peak}");
+    assert!(
+        step[599].abs() < 0.01 && hop.lag.abs() < 1e-3,
+        "{} {hop:?}",
+        step[599]
+    );
+    // a steady rise of 0.1 m/s is followed in full
+    let (ramp, _) = drive(true, 600, &|i| 0.1 * i as f32 * h);
+    assert!((ramp[599] - 0.1).abs() < 0.005, "{}", ramp[599]);
 }
 
 /// A bus brakes harder on dry asphalt than on grass or in the snow, with the same brakes.

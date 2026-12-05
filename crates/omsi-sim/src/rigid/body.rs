@@ -89,6 +89,7 @@ impl RigidBody {
                     rest_load: 0.0,
                     compression: 0.0,
                     compression_rate: 0.0,
+                    hop: WheelHop::default(),
                     touch: None,
                     on_ground: true,
                     rotation_deg: 0.0,
@@ -498,6 +499,7 @@ impl RigidBody {
                         omega_world,
                         h,
                         probe,
+                        self.realistic,
                     )
                 } else {
                     let m_w = (w.rest_load / 9.81 * UNSPRUNG).max(40.0);
@@ -1418,6 +1420,7 @@ fn omsi_strut(
     omega_world: Vec3,
     h: f32,
     probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
+    realistic: bool,
 ) -> (f32, f32, f32) {
     // Omsi.exe's suspension (0x7e47aa..0x7e4de8): the body hangs straight on
     // the ground point under each wheel. The spring pushes by how far the
@@ -1457,6 +1460,8 @@ fn omsi_strut(
     }
     let r_out = rot.mul_vec3(w.attach - body_cog + Vec3::new(w.lever, 0.0, 0.0));
     let v_up = (velocity + omega_world.cross(r_out)).dot(up);
+    let body = (rot, up, velocity, omega_world, body_cog);
+    let v_wheel = w.wheel_speed(realistic, t, body, k, h);
     let mut n = 0.0f32;
     if let Some(t) = t {
         // (a coil strut is this and nothing else: `Strut::spring` is `k * t` for it)
@@ -1466,7 +1471,7 @@ fn omsi_strut(
         }
         let spring = w.strut.spring(k, t);
         if spring >= 0.0 {
-            n = (spring - w.strut.damping(w.damper, v_up)).min(w.max_force);
+            n = (spring - w.strut.damping(w.damper, v_up - v_wheel)).min(w.max_force);
         }
     }
     let travel = t.unwrap_or(-DROOP);
