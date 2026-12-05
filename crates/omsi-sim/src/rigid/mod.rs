@@ -25,12 +25,14 @@ use glam::{DVec2, DVec3, Quat, Vec2, Vec3};
 use omsi_vehicle::Vehicle;
 
 mod body;
+mod climb;
 pub mod load;
 pub mod realism;
 #[cfg(test)]
 mod tests;
 mod tyre;
 
+pub use climb::Climb;
 use tyre::{track_walls, tread_step, tyre_line};
 
 /// How far a wheel may hang below its unloaded position (m).
@@ -218,6 +220,8 @@ pub struct RigidWheel {
     /// `ground_z` came from the ground (not yet after [`RigidBody::place`]): steps up to
     /// [`CLIMB`] radii over it are ground, higher ones walls.
     pub ground_seen: bool,
+    /// What the strut stands on while the wheel climbs a step (realistic model, `climb`).
+    pub climb: Climb,
     /// Faces the tyre is up against.
     pub walls: Vec<WallFace>,
     /// The `[surface]` id of what the tyre rolls on (`Axle_SurfaceID_`), the factor that

@@ -1666,6 +1666,7 @@ fn the_weather_changes_the_drag_the_scripts_give() {
     );
 }
 
+mod climb;
 mod pitch;
 mod resistance;
 

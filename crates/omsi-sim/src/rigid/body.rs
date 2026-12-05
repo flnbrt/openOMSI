@@ -97,6 +97,7 @@ impl RigidBody {
                     load: 0.0,
                     ground_z: 0.0,
                     ground_seen: false,
+                    climb: Climb::default(),
                     walls: Vec::new(),
                     step_force: 0.0,
                     lat_defl: 0.0,
@@ -498,6 +499,7 @@ impl RigidBody {
                         omega_world,
                         h,
                         probe,
+                        self.realistic,
                     )
                 } else {
                     let m_w = (w.rest_load / 9.81 * UNSPRUNG).max(40.0);
@@ -1421,6 +1423,7 @@ fn omsi_strut(
     omega_world: Vec3,
     h: f32,
     probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
+    realistic: bool,
 ) -> (f32, f32, f32) {
     // Omsi.exe's suspension (0x7e47aa..0x7e4de8): the body hangs straight on
     // the ground point under each wheel. The spring pushes by how far the
@@ -1453,7 +1456,8 @@ fn omsi_strut(
         .or_else(|| probe(plane0.x, plane0.y, plane0.z + 3.0).below);
     // (the road's own unevenness lifts the ground under the tyre; the ground itself stays
     // what it is for everything that asks where it lies)
-    let t = under.map(|g| (g - plane0.z) as f32 + w.rough);
+    let t = under
+        .map(|g| (w.strut_ground(g, plane0.x, plane0.y, h, realistic) - plane0.z) as f32 + w.rough);
     if let Some(g) = under {
         w.ground_z = g;
         w.ground_seen = true;
