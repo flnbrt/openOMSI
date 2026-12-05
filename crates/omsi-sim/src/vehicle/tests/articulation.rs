@@ -355,6 +355,83 @@ fn a_rear_sections_bend_follows_from_the_joint() {
     assert_eq!(t.axle_steer(0), Some(0.0));
 }
 
+/// A pusher on ice (realistic model): its driven rear axle keeps its place on the slip curve
+/// from one frame to the next, as the leading body's own wheels do, so the bus pulls away alike
+/// at 60 and 120 frames a second - whether the rear wheels creep or spin. (The rear section's
+/// coupled part is made anew each frame; its tyres' slide used to start from nothing each time.)
+#[test]
+fn a_pusher_on_ice_pulls_away_alike_at_any_frame_rate() {
+    // (a city bus's sizes, as the rigid body's own tests take them)
+    let axle = |long: f32, spring: f32, max_force: f32, driven: bool| omsi_vehicle::Axle {
+        long,
+        max_width: 2.4,
+        min_width: 1.76,
+        wheel_diameter: 0.94,
+        spring,
+        max_force,
+        damper: 20.0,
+        driven,
+        ..Default::default()
+    };
+    let section = |mass: f32, axles: Vec<omsi_vehicle::Axle>| {
+        let mut ty = (*coupling_test_type(None)).clone();
+        ty.def.mass = mass;
+        ty.def.moment_of_inertia = [600.0, 90.0, 400.0];
+        ty.def.cog_height = 1.2;
+        // (no rolling resistance: what is measured is the tyres alone)
+        ty.def.rolling_resistance = 0.0;
+        ty.def.bounding_box = Some([2.472, 11.663, 2.491, 0.0, 0.001, 1.622]);
+        ty.def.axles = axles;
+        Arc::new(ty)
+    };
+    let pull = |fps: f32, share: f32| {
+        let front = section(
+            10.2,
+            vec![
+                axle(3.238, 240.0, 90.0, false),
+                axle(-2.637, 280.0, 116.0, false),
+            ],
+        );
+        let rear = section(7.0, vec![axle(-3.0, 280.0, 116.0, true)]);
+        let mut v = VehicleInstance::new(front, VehicleHost::new(Default::default()));
+        v.attach_trailer(rear);
+        v.enable_rigid_body();
+        let rb = v.rigid.as_mut().unwrap();
+        rb.realistic = true;
+        rb.friction = 0.1;
+        let part = &v.coupled_parts()[0];
+        let (load, r, n) = (part.driven_load, part.radius, part.driven_wheels as f32);
+        let dt = 1.0 / fps;
+        let none = [0.0; 4];
+        for _ in 0..fps as usize {
+            v.step_rigid(dt, 0.0, &none, 0.0);
+        }
+        // (the torque that asks `share` of what the ice gives the driven tyres)
+        let torque = share * 0.1 * load * r;
+        for _ in 0..(2.0 * fps) as usize {
+            v.step_rigid(dt, torque, &none, 0.0);
+        }
+        let speed = v.rigid.as_ref().unwrap().forward_speed();
+        let t = &v.trailers[0];
+        assert!(n > 0.0 && load > 0.0, "{n} driven wheels carrying {load}");
+        (speed, t.drive_spin * r - speed, t.drive_slipping)
+    };
+    for share in [0.7, 1.5] {
+        let (v60, rim60, slip60) = pull(60.0, share);
+        let (v120, rim120, slip120) = pull(120.0, share);
+        assert!(v60 > 0.1, "{share}: {v60}");
+        assert_eq!(slip60, slip120, "{share}: spinning at 60 / 120 fps");
+        assert!(
+            (v60 - v120).abs() < 0.005 * v60,
+            "{share}: {v60} m/s at 60 fps, {v120} at 120"
+        );
+        assert!(
+            (rim60 - rim120).abs() < 0.01 * rim60.abs().max(0.05),
+            "{share}: the rim {rim60} m/s over the road at 60 fps, {rim120} at 120"
+        );
+    }
+}
+
 /// The rear section of an articulated bus on a viaduct stays on the deck: one frame with
 /// no deck under its axle (a gap at a joint) does not drop it onto the road below, and
 /// one that had sunk under the deck finds it again (#135).

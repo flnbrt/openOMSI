@@ -394,6 +394,11 @@ With it on, everything comes from the vehicle's own file and the map:
 * **Slip-angle tyres.** Side forces come from the slip angle (relaxation length 0.9 tyre radii,
   cornering stiffness 14 per radian of load, friction ellipse with the longitudinal force),
   instead of OMSI's "follows its wheels" rule.
+* **Tyres along the road.** A tyre's pull rises with its slip (13.8 x its load per unit slip on a
+  dry road, less on ice), peaks near 15 % of slip and keeps 0.6 of the peak when it slides (0.4
+  on ice). A spinning or locked tyre holds the bus across only against its sliding. Below 3 m/s
+  the slip is the rim's speed over the road / 3 m/s. OMSI 2's wheel grips fully or slides at
+  the full grip.
 
 For rail vehicles the same setting turns on the pantograph contact and the body on its springs
 (see [Pantographs](#with-realistic-road-physics)).

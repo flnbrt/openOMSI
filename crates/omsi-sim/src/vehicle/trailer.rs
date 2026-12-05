@@ -117,6 +117,9 @@ pub struct TrailerPart {
     /// road, as the leading body's step left them (see `CoupledPart::drive_step`).
     pub(super) drive_spin: f32,
     pub(super) drive_slipping: bool,
+    /// Its driven tyres' place on the slip curve (realistic model), kept from frame to frame
+    /// as the leading body's own wheels keep theirs.
+    pub(super) drive_slip: crate::rigid::Slip,
     /// The track under its turning axle, when it runs on rails (`VehicleInstance::retrail`):
     /// it stands at the track's height, not on whatever the ground probe finds there.
     pub(super) track: Option<DVec3>,
@@ -412,6 +415,7 @@ impl TrailerPart {
             axle_vz: 0.0,
             drive_spin: 0.0,
             drive_slipping: false,
+            drive_slip: crate::rigid::Slip::default(),
             rail_bogies: None,
             sway: None,
             track: None,
@@ -615,6 +619,7 @@ impl TrailerPart {
         self.track = None;
         self.kappa = 0.0;
         (self.drive_spin, self.drive_slipping) = (0.0, false);
+        self.drive_slip = crate::rigid::Slip::default();
     }
 
     /// Where this part couples to the part in front of it, in the world, with the leading

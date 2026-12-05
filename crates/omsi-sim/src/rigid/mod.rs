@@ -27,10 +27,12 @@ use omsi_vehicle::Vehicle;
 mod body;
 pub mod load;
 pub mod realism;
+mod slip;
 #[cfg(test)]
 mod tests;
 mod tyre;
 
+pub use slip::Slip;
 use tyre::{track_walls, tread_step, tyre_line};
 
 /// How far a wheel may hang below its unloaded position (m).
@@ -172,6 +174,8 @@ pub struct RigidWheel {
     pub slipping: bool,
     pub locked: bool,
     pub inertia_inv: f32,
+    /// The tyre on the realistic model's slip curve (see `slip`).
+    pub slip: Slip,
     /// Hub in the body frame (x right, y forward, z up, relative to the model origin) with
     /// the spring unloaded: the model's wheel centre when `Axle_Suspension` reads zero.
     pub attach: Vec3,
@@ -498,6 +502,8 @@ pub struct CoupledPart {
     pub spin: f32,
     pub slipping: bool,
     pub inertia_inv: f32,
+    /// As [`RigidWheel::slip`], for the driven wheels.
+    pub slip: Slip,
 }
 
 impl CoupledPart {
@@ -510,7 +516,11 @@ impl CoupledPart {
     /// - as [`RigidWheel::advance_spin`]. Held at the grip without turning faster, the driven
     /// rear axle of an articulated bus never spun on ice and the bus crept off as if the
     /// drive were on the front section's axle (#1083).
-    pub fn drive_step(&mut self, want: f32, friction: f32, v: f32, h: f32) -> f32 {
+    /// With `realistic`, on the realistic model's slip curve ([`CoupledPart::drive_on_curve`]).
+    pub fn drive_step(&mut self, want: f32, friction: f32, v: f32, h: f32, realistic: bool) -> f32 {
+        if realistic {
+            return self.drive_on_curve(want, friction, v, h);
+        }
         let n = self.driven_wheels as f32;
         if n == 0.0 {
             return 0.0;

@@ -67,6 +67,7 @@ impl RigidBody {
                 };
                 wheels.push(RigidWheel {
                     spin: 0.0,
+                    slip: Slip::default(),
                     slipping: false,
                     locked: false,
                     inertia_inv,
@@ -601,7 +602,8 @@ impl RigidBody {
                     if before != 0.0 && sign(before) != sign(w.spin) && brake_w > 0.0 {
                         w.spin = 0.0;
                     }
-                    w.slipping = !omsi_cfg::flags::OMSI_NO_WHEEL_SLIP.is_set();
+                    (w.slipping, w.slip.slide) =
+                        (!omsi_cfg::flags::OMSI_NO_WHEEL_SLIP.is_set(), f32::NAN);
                     w.rpm = w.spin * 60.0 / std::f32::consts::TAU;
                     w.rotation_deg = (w.rotation_deg + w.spin.to_degrees() * h).rem_euclid(360.0);
                     w.turned += w.spin * h;
@@ -666,7 +668,8 @@ impl RigidBody {
             // The coupled parts, each a tyre at the joint that pushes and brakes along the
             // body's axis and takes no side force.
             let fwd_flat = Vec3::new(body_fwd.x, body_fwd.y, 0.0).normalize_or(Vec3::Y);
-            let (cog, friction, velocity) = (self.cog, self.friction, self.velocity);
+            let (cog, friction, velocity, real) =
+                (self.cog, self.friction, self.velocity, self.realistic);
             for d in &mut self.coupled {
                 let part_fwd = Vec3::new(d.dir.x, d.dir.y, 0.0).normalize_or(fwd_flat);
                 let share = part_fwd.dot(fwd_flat).max(0.0);
@@ -677,6 +680,7 @@ impl RigidBody {
                     friction,
                     (velocity + omega_world.cross(r_world)).dot(part_fwd),
                     h,
+                    real,
                 );
                 contacts.push(Contact {
                     r: r_world,
@@ -701,14 +705,20 @@ impl RigidBody {
             // of the bus, a parked bus crept down an 8 % slope at 2 mm/s.
             let mut outer = force + contacts.iter().map(|c| c.base).sum::<Vec3>();
             let mut rolling_long = vec![0.0f32; contacts.len()];
+            let mut rolled = vec![false; contacts.len()];
             for (k, c) in contacts.iter().enumerate() {
                 // a slipping wheel passes on the sliding friction, whichever way the tyre
-                // slides over the road (the wheel's own speed against the ground's)
-                if let Some(w) = c.wheel.map(|i| &self.wheels[i]).filter(|w| w.slipping) {
-                    let mu_n = c.mu * c.grip;
-                    let slide = w.spin * w.radius - c.v_long;
-                    rolling_long[k] = mu_n * sign(slide);
-                    outer += c.fwd * rolling_long[k];
+                // slides over the road; in the realistic model each tyre by its slip (`slip`)
+                let pull = match c.wheel.map(|i| &mut self.wheels[i]) {
+                    Some(w) if self.realistic => w.roll(c, h),
+                    Some(w) if w.slipping => {
+                        Some(c.mu * c.grip * sign(w.spin * w.radius - c.v_long))
+                    }
+                    _ => None,
+                };
+                if let Some(f) = pull {
+                    (rolling_long[k], rolled[k]) = (f, true);
+                    outer += c.fwd * f;
                     continue;
                 }
                 if c.v_long.abs() > STANDING {
@@ -719,10 +729,7 @@ impl RigidBody {
                 }
             }
             let standing: Vec<usize> = (0..contacts.len())
-                .filter(|&k| {
-                    contacts[k].v_long.abs() <= STANDING
-                        && !contacts[k].wheel.is_some_and(|i| self.wheels[i].slipping)
-                })
+                .filter(|&k| contacts[k].v_long.abs() <= STANDING && !rolled[k])
                 .collect();
             let hold = |axis: Vec3, mass: f32, cap: &dyn Fn(&Contact) -> f32| -> Vec<f32> {
                 let need = -outer.dot(axis) - self.velocity.dot(axis) * mass / h;
@@ -753,7 +760,7 @@ impl RigidBody {
                 longs[k] = f_long;
                 let f_world = c.base + c.fwd * f_long;
                 long_sum += f_long * c.fwd.dot(body_fwd);
-                if let Some(i) = c.wheel {
+                if let Some(i) = c.wheel.filter(|_| !self.realistic) {
                     let wanted = if standing.contains(&k) {
                         c.drive.signum() * (c.drive.abs() - c.brake).max(0.0)
                     } else {
@@ -1177,8 +1184,11 @@ impl RigidBody {
             w.lat_defl += rate * h;
             let grip = c.mu * n_tyre;
             // the friction ellipse: what the longitudinal force takes the side cannot
-            let lng = (longs.get(k).copied().unwrap_or(0.0) / grip.max(1.0)).clamp(-1.0, 1.0);
+            let f_long = longs.get(k).copied().unwrap_or(0.0);
+            let lng = (f_long / grip.max(1.0)).clamp(-1.0, 1.0);
             let cap = grip * (1.0 - lng * lng).max(0.0).sqrt();
+            // (past its peak the patch slides, and pulls against its sliding: `slip`)
+            let cap = cap.min(w.sliding_across(f_long, v_lat, v_lng));
             let damping = if v_lng.abs() < 3.0 {
                 c_y * rate * (1.0 - v_lng.abs() / 3.0)
             } else {

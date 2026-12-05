@@ -573,6 +573,7 @@ impl VehicleInstance {
                     joint_load: t.joint_load * (1.0 + t.load_kg / def.mass_kg().max(500.0)),
                     spin: t.drive_spin,
                     slipping: t.drive_slipping,
+                    slip: t.drive_slip,
                     inertia_inv: driven
                         .first()
                         .map(|&a| def.axles[a].inertia_inv)
@@ -641,7 +642,7 @@ impl VehicleInstance {
             rb.step(dt, m_wheel, brakes, steer, probe);
             // (the turning of the rear sections' driven wheels goes on in the next step)
             for (t, d) in self.trailers.iter_mut().zip(&rb.coupled) {
-                (t.drive_spin, t.drive_slipping) = (d.spin, d.slipping);
+                (t.drive_spin, t.drive_slipping, t.drive_slip) = (d.spin, d.slipping, d.slip);
             }
             for (w, (r, t)) in rb.wheels.iter_mut().zip(rail_turns.into_iter().flatten()) {
                 (w.rotation_deg, w.turned) = (r, t);

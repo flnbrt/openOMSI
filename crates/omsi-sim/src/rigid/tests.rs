@@ -364,6 +364,7 @@ fn pusher_front_section_is_pushed_through_the_joint() {
         spin: 0.0,
         slipping: false,
         inertia_inv: DEFAULT_INERTIA_INV,
+        slip: Slip::default(),
     };
     let g = road(1e9, 0.0);
     let start = |def: &Vehicle, parts: Vec<CoupledPart>| {
@@ -477,6 +478,7 @@ fn a_pushers_driven_rear_axle_spins_on_ice() {
         spin: 0.0,
         slipping: false,
         inertia_inv: DEFAULT_INERTIA_INV,
+        slip: Slip::default(),
     };
     let g = road(1e9, 0.0);
     let mut rb = RigidBody::from_definition(&def, &[]);
@@ -523,6 +525,7 @@ fn towed_weight_on_a_grade() {
         spin: 0.0,
         slipping: false,
         inertia_inv: DEFAULT_INERTIA_INV,
+        slip: Slip::default(),
     };
     let mut rb = RigidBody::from_definition(&def, &[]);
     rb.coupled = vec![CoupledPart {
@@ -1597,7 +1600,7 @@ fn a_rough_road_shakes_the_bus() {
 /// A bus brakes harder on dry asphalt than on grass or in the snow, with the same brakes.
 #[test]
 fn the_surface_decides_how_far_a_braking_bus_goes() {
-    let stop = |surface: u8, wet: f32| {
+    let stop = |surface: u8, wet: f32, brake: f32| {
         let mut rb = realistic_body();
         rb.place(DVec3::ZERO, 0.0);
         // the road's grip in the weather, as `road_grip` gives it
@@ -1613,24 +1616,46 @@ fn the_surface_decides_how_far_a_braking_bus_goes() {
             w.surface_was = surface;
         }
         let y0 = rb.position.y;
-        // a brake the dry road takes, held
-        let brakes = vec![30_000.0; rb.wheels.len()];
-        for _ in 0..(12.0 * 120.0) as usize {
+        let brakes = vec![brake; rb.wheels.len()];
+        // (and how fast it slows once every wheel stands locked: a second from then on)
+        let mut locked: Option<(usize, f32)> = None;
+        let mut slide = f32::NAN;
+        for i in 0..(12.0 * 120.0) as usize {
             rb.step(1.0 / 120.0, 0.0, &brakes, 0.0, &g);
+            let v = rb.forward_speed();
+            match locked {
+                None if v > 1.0 && rb.wheels.iter().all(|w| w.spin == 0.0) => locked = Some((i, v)),
+                Some((at, v0)) if i == at + 120 => slide = v0 - v,
+                _ => {}
+            }
         }
-        (rb.position.y - y0) as f32
+        ((rb.position.y - y0) as f32, slide)
     };
-    let dry = stop(0, 0.0);
-    let wet = stop(0, 1.0);
-    let cobbles_wet = stop(2, 1.0);
-    let grass = stop(4, 0.0);
+    // a brake the dry road takes (0.72 g), held
+    let held = 18_000.0;
+    let dry = stop(0, 0.0, held).0;
+    let wet = stop(0, 1.0, held).0;
+    let cobbles_wet = stop(2, 1.0, held).0;
+    let grass = stop(4, 0.0, held).0;
     assert!(
         dry < wet && wet < cobbles_wet,
         "dry {dry}, wet {wet}, wet cobbles {cobbles_wet}, grass {grass}"
     );
-    // 16 m/s at 0.85 g would stop in 15 m, on grass (0.5 x 0.85) in 30 m or more
+    // 16 m/s at 0.72 g stops in 18 m (21.6 here, on the tyres' slip curve), on grass
+    // (0.5 x 0.85) in 30 m or more
     assert!(dry > 14.0 && dry < 22.0, "dry {dry}");
     assert!(grass > dry * 1.5, "grass {grass}");
+    // a brake beyond what the dry road takes (30 kN a wheel, as this test braked before the
+    // slip curve) locks the wheels within about a second, and locked tyres slide on 0.6 of the
+    // grip (`slip.rs`): the bus stops later than braking at the limit, and while every wheel
+    // stands locked it slows by 0.6 x 0.85 x 9.81 = 5.0 m/s2 (from the first moment on that
+    // would be 26 m from 16 m/s; the wheels pass the curve's peak on the way to locking)
+    let (locked, slide) = stop(0, 0.0, 30_000.0);
+    assert!(locked > dry, "locked {locked}, at the limit {dry}");
+    assert!(
+        (slide - 5.0).abs() < 0.5,
+        "sliding on locked wheels: {slide} m/s2"
+    );
 }
 
 /// The vehicle's scripts already put the still-air drag on its brakes (bremse.osc), so the body
@@ -1667,6 +1692,7 @@ fn the_weather_changes_the_drag_the_scripts_give() {
 }
 
 mod resistance;
+mod slip;
 
 /// A tyre that leaves the ground or is put down anew starts without a lagging contact patch.
 #[test]
