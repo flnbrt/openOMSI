@@ -782,6 +782,8 @@ impl RigidBody {
             let along = force.dot(body_fwd);
             let acc =
                 (force - body_fwd * along) / self.mass + body_fwd * (along / (self.mass + towed));
+            // (the towed mass's reaction where it is coupled, see `towed`)
+            torque += self.towed_pitch(along / (self.mass + towed));
             accel_sum += rot.inverse().mul_vec3(acc - Vec3::new(0.0, 0.0, -9.81));
             self.velocity += acc * h;
             self.position += (self.velocity * h).as_dvec3();

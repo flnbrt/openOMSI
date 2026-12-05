@@ -543,6 +543,58 @@ fn towed_weight_on_a_grade() {
     assert!(rb.origin().y < y0 - 1.0, "stayed at {}", rb.origin().y);
 }
 
+/// Realistic: an unbraked towed part pushes on its coupling while the body brakes, and a
+/// coupling under the centre of gravity lifts the nose against the dive by its mass times
+/// the deceleration times that height. OMSI 2's body takes the pitch from its own axles
+/// alone (the towed mass at its centre of gravity), whatever the coupling's height.
+#[test]
+fn towed_mass_pitches_the_body_at_its_coupling() {
+    let g = road(1e9, 0.0);
+    // the pitch (deg) 0.6 s into a braking from 36 km/h, the coupling at height `z`
+    let dive = |realistic: bool, z: f32| {
+        let mut rb = RigidBody::from_definition(&bus(), &[]);
+        rb.realistic = realistic;
+        rb.coupled = vec![CoupledPart {
+            point: Vec3::new(0.0, -4.456, z),
+            dir: Vec3::Y,
+            mass: 8000.0,
+            driven_wheels: 0,
+            radius: 0.47,
+            driven_load: 0.0,
+            brake: 0.0,
+            load: 70_000.0,
+            joint_load: 0.0,
+            spin: 0.0,
+            slipping: false,
+            inertia_inv: DEFAULT_INERTIA_INV,
+        }];
+        rb.place(DVec3::ZERO, 0.0);
+        run(&mut rb, 2.0, 0.0, 0.0, &g);
+        rb.velocity = rb.orientation.mul_vec3(Vec3::Y) * 10.0;
+        for w in rb.wheels.iter_mut() {
+            w.spin = 10.0 / w.radius;
+        }
+        let (_, level, _) = rb.heading_pitch_bank();
+        run(&mut rb, 0.6, 0.0, 12_000.0, &g);
+        assert!(rb.forward_speed() > 2.0, "{}", rb.forward_speed());
+        rb.heading_pitch_bank().1 - level
+    };
+    let cog_z = RigidBody::from_definition(&bus(), &[]).cog.z;
+    for realistic in [false, true] {
+        let (at_cog, low) = (dive(realistic, cog_z), dive(realistic, cog_z - 0.7));
+        eprintln!(
+            "realistic {realistic}: dive {at_cog:.3} deg at the cog, {low:.3} deg 0.7 m under it"
+        );
+        assert!(at_cog < -0.1, "no dive: {at_cog}");
+        if realistic {
+            assert!(low > at_cog + 0.05, "{at_cog} -> {low}");
+        } else {
+            // (only the part's weight along the pitched body acts at the coupling)
+            assert!((low - at_cog).abs() < 0.01, "{at_cog} -> {low}");
+        }
+    }
+}
+
 /// A ramp of grade `s` along y (from y = 0), steps over `CLIMB` radii read as faces.
 fn ramp(s: f64) -> impl Fn(f64, f64, f64) -> GroundProbe {
     move |_x, y, top| {

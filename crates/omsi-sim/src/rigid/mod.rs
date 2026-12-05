@@ -29,6 +29,7 @@ pub mod load;
 pub mod realism;
 #[cfg(test)]
 mod tests;
+mod towed;
 mod tyre;
 
 use tyre::{track_walls, tread_step, tyre_line};

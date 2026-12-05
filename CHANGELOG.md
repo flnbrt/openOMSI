@@ -76,6 +76,12 @@ describe historical releases and do not apply to current builds.
 
 ### Fixes
 
+- **Realistic road physics: a rear section or trailer pushes and pulls at its coupling**:
+  the rear section's or trailer's mass was speeded up and slowed down at the front section's
+  centre of gravity, so it never pitched the front section. It now acts at the coupling. An
+  unbraked rear section or trailer pushing on a coupling below the centre of gravity holds the
+  front section's nose up against the dive, and pulling away it holds the nose down. With
+  Realistic road physics off nothing changes.
 - **Blank lines in `registrations.txt` now give a blank number plate**: a whitespace-only line
   is a selectable empty plate in the vehicle menu and leaves a free-registration vehicle's
   plate empty, as in OMSI
