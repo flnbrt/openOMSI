@@ -76,6 +76,12 @@ describe historical releases and do not apply to current builds.
 
 ### Fixes
 
+- **Realistic road physics: a bus rolls up a kerb instead of being struck by it**: OMSI 2's
+  suspension stands each wheel on the ground under its centre, so a kerb's edge reached the
+  springs within a hundredth of a second and the whole step struck the body at once. With
+  Realistic road physics each wheel now rolls up the edge along its own radius, as a wheel
+  does: onto a 15 cm step at walking pace the body's sharpest jolt is less than half as hard.
+  A ramp is followed as before, and with the setting off the suspension is OMSI 2's.
 - **Blank lines in `registrations.txt` now give a blank number plate**: a whitespace-only line
   is a selectable empty plate in the vehicle menu and leaves a free-registration vehicle's
   plate empty, as in OMSI

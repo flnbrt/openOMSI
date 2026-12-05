@@ -394,6 +394,10 @@ With it on, everything comes from the vehicle's own file and the map:
 * **Slip-angle tyres.** Side forces come from the slip angle (relaxation length 0.9 tyre radii,
   cornering stiffness 14 per radian of load, friction ellipse with the longitudinal force),
   instead of OMSI's "follows its wheels" rule.
+* **Wheels roll up a step.** A kerb's edge lifts a wheel along its radius, as a rigid wheel
+  rolls up it, instead of reaching the springs at once. The ground is read under the wheel's
+  centre, so the climb begins where the wheel's centre passes the edge. A ramp is followed, and
+  a step down is taken at once.
 
 For rail vehicles the same setting turns on the pantograph contact and the body on its springs
 (see [Pantographs](#with-realistic-road-physics)).
