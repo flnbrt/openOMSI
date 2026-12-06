@@ -27,9 +27,10 @@
 //!
 //! A tyre carries only by pushing. Where the beam would pull one up from the road, the beam
 //! turns about the other tyre instead, as far as it takes for the lifted one to carry nothing:
-//! its load goes to 0 without a step, and the lifted wheel hangs on the beam. The dampers'
-//! force then goes to the road through the standing tyre alone. Both tyres free: the beam
-//! hangs on the body and pushes nothing.
+//! its load goes to 0 without a step, and the lifted wheel hangs on the beam. Where it hangs,
+//! the springs and the dampers balance about the standing tyre, so both keep their own arms;
+//! all of their force goes to the road through that tyre. Both tyres free: the beam hangs on
+//! the body and pushes nothing.
 //!
 //! The keys are the file's own choice and work in both models: OMSI 2's and Realistic road
 //! physics. Without them, and with `OMSI_TYRE_SUSPENSION`, every strut is Omsi.exe's
@@ -133,6 +134,7 @@ pub(super) fn beams(
     h: f32,
     probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
 ) -> Vec<Option<(f32, f32, f32)>> {
+    // (a `[suspension]` block is per axle, so the pair's first wheel speaks for both)
     let keyed = |w: &RigidWheel| w.strut.spring_track.is_some() || w.strut.damper_track.is_some();
     if !on || !wheels.iter().any(keyed) {
         return Vec::new();
@@ -201,17 +203,27 @@ fn beam(
         }
     }
     let struts = [w[0].strut, w[1].strut];
-    // what the springs put on the tyres with the beam's ends at `travel`
-    let springs = |travel: [f32; 2]| {
+    // the dampers, on the body's speed where they sit (Omsi.exe's damper works on the body's
+    // own speed, 0x7e4899): it does not depend on where the beam's ends are, so it is fixed
+    // for the substep, lifted wheel or not
+    let damping = [0, 1].map(|j| {
+        let a = w[j].attach;
+        let x = a.x.signum() * x_damper;
+        struts[j].damping(w[j].damper, body.up_speed(Vec3::new(x, a.y, a.z)))
+    });
+    let damped = spread(damping, r_d);
+    // what the springs and dampers put on the tyres with the beam's ends at `travel`
+    let loads = |travel: [f32; 2]| {
         let at = spread(travel, r_s);
-        spread([0, 1].map(|j| struts[j].spring(k[j], at[j])), r_s)
+        let f = spread([0, 1].map(|j| struts[j].spring(k[j], at[j])), r_s);
+        [f[0] - damped[0], f[1] - damped[1]]
     };
     let mut on = [false; 2];
     let mut travel = [t[0].unwrap_or(-DROOP), t[1].unwrap_or(-DROOP)];
     let mut load = [0.0f32; 2];
     let lifted = match t {
         [Some(t0), Some(t1)] => {
-            load = springs([t0, t1]);
+            load = loads([t0, t1]);
             if load[0] >= 0.0 && load[1] >= 0.0 {
                 on = [true; 2];
                 None
@@ -228,13 +240,14 @@ fn beam(
     if let Some(up) = lifted {
         // the beam turns about the standing tyre until the lifted one carries nothing: its
         // load grows as its end comes down, so the end lies between its ground (or far
-        // below) and where that load is 0
+        // below) and where that load is 0. (The springs and the dampers balance there, so
+        // both keep their own arms about the standing tyre.)
         let stand = 1 - up;
         let carried = |end: f32| {
             let mut tr = travel;
             tr[up] = end;
             tr[stand] = t[stand].unwrap_or(0.0);
-            springs(tr)[up]
+            loads(tr)[up]
         };
         let mut lo = t[up].unwrap_or(travel[stand] - 1.0);
         let mut hi = lo + 0.05;
@@ -251,32 +264,17 @@ fn beam(
         }
         travel[up] = hi;
         travel[stand] = t[stand].unwrap_or(0.0);
-        let total = springs(travel).iter().sum::<f32>();
+        let total = loads(travel).iter().sum::<f32>();
         if total > 0.0 {
             on[stand] = true;
             load = [0.0; 2];
             load[stand] = total;
         }
     }
-    // the dampers, on the body's speed where they sit (Omsi.exe's damper works on the body's
-    // own speed, 0x7e4899)
-    let damping = [0, 1].map(|j| {
-        let a = w[j].attach;
-        let x = a.x.signum() * x_damper;
-        struts[j].damping(w[j].damper, body.up_speed(Vec3::new(x, a.y, a.z)))
-    });
-    let damped = if on == [true; 2] {
-        spread(damping, r_d)
-    } else {
-        let stand = usize::from(on[1]);
-        let mut d = [0.0; 2];
-        d[stand] = damping[0] + damping[1];
-        d
-    };
     let mut res = [(0.0, 0.0, 0.0); 2];
     for j in 0..2 {
         let n = if on[j] {
-            (load[j] - damped[j]).min(w[j].max_force)
+            load[j].min(w[j].max_force)
         } else {
             0.0
         };

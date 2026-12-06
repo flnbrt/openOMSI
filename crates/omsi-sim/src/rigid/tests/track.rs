@@ -125,29 +125,41 @@ fn a_beam_damps_the_roll_where_its_dampers_sit() {
 
 /// A wheel whose road falls away slowly carries less and less and then nothing: the beam
 /// turns about the other tyre, and the axle's roll moment on the body has no step on the way.
+/// So too with the body rolling: the dampers balance the beam with the springs, and no tyre
+/// pulls on the road.
 #[test]
 fn a_wheel_lifts_off_the_beam_without_a_step() {
-    let mut rb = settled(&bus_with(&["spring_track 1.31"], &[]));
-    let (mut last, mut steps, mut most) = (None::<f32>, 0.0f32, 0.0f32);
-    let (mut left, mut lifted) = (f32::NAN, false);
-    for i in 0..=600 {
-        let drop = i as f64 * 0.0005;
-        // the road under the front axle's left tyre falls by `drop`
-        let ground = move |x: f64, y: f64, _top: f64| GroundProbe {
-            below: Some(if x < 0.0 && y > 0.0 { -drop } else { 0.0 }),
-            above: None,
-        };
-        let (m, n) = moments(&mut rb, 0.0, 0.0, &ground);
-        if let Some(l) = last {
-            steps = steps.max((m[0] - l).abs());
+    for rate in [0.0, 0.2, -0.2] {
+        let mut rb = settled(&bus_with(&["spring_track 1.31", "damper_track 1.14"], &[]));
+        let (mut last, mut steps, mut most) = (None::<f32>, 0.0f32, 0.0f32);
+        let (mut left, mut lifted, mut pulled) = (f32::NAN, false, 0.0f32);
+        for i in 0..=600 {
+            let drop = i as f64 * 0.0005;
+            // the road under the front axle's left tyre falls by `drop`
+            let ground = move |x: f64, y: f64, _top: f64| GroundProbe {
+                below: Some(if x < 0.0 && y > 0.0 { -drop } else { 0.0 }),
+                above: None,
+            };
+            let (m, n) = moments(&mut rb, 0.0, rate, &ground);
+            if let Some(l) = last {
+                steps = steps.max((m[0] - l).abs());
+            }
+            most = most.max(m[0].abs());
+            last = Some(m[0]);
+            lifted |= n[0] == 0.0 && n[1] > 0.0;
+            pulled = pulled.min(n[0]).min(n[1]);
+            left = n[0];
         }
-        most = most.max(m[0].abs());
-        last = Some(m[0]);
-        lifted |= n[0] == 0.0 && n[1] > 0.0;
-        left = n[0];
+        assert!(
+            lifted && left == 0.0,
+            "the left tyre lifts ({rate}): {left}"
+        );
+        assert!(pulled >= 0.0, "a tyre pulls ({rate}): {pulled}");
+        assert!(
+            steps < 0.01 * most,
+            "a step of {steps} N m in {most} ({rate})"
+        );
     }
-    assert!(lifted && left == 0.0, "the left tyre lifts: {left}");
-    assert!(steps < 0.01 * most, "a step of {steps} N m in {most}");
 }
 
 /// A `[suspension]` block that does not place the springs keeps every strut Omsi.exe's: in

@@ -107,6 +107,10 @@ Notes:
 - An independent front suspension has no beam: leave the keys out, or set the tracks of a
   rigid axle that rolls the same.
 - The keys work with Realistic road physics on and off. OMSI 2 skips the block.
+- Scripts still read `Axle_Suspension_*` as the travel where the tyre stands, as in OMSI 2.
+  A script that models the bellows itself takes their travel as
+  t_mean + (`spring_track` / tyre track) (t − t_mean), where t is a side's
+  `Axle_Suspension_*` and t_mean the mean of the two sides.
 
 The examples are the spacings on ZF's drawings of its RL 75 A front axle and AV 133 drive
 axle (ZF TU Product Overview 2020 p. 4 and 7). The roll stiffness of a spring pair is the
