@@ -464,6 +464,18 @@ impl RigidBody {
             let found = self.read_ground(&tyre, rot, h, probe);
             self.stop_at_faces(&tyre, rot, h);
             let omega_world = rot.mul_vec3(self.omega);
+            // (an axle that says where its springs and dampers sit works as one beam: see
+            // `track.rs`)
+            let body = track::Body {
+                rot,
+                up,
+                position,
+                cog,
+                velocity: self.velocity,
+                omega: omega_world,
+            };
+            let on = omsi_suspension();
+            let beams = track::beams(&mut self.wheels, &self.wheel_axle, on, &body, h, probe);
             let mut contacts: Vec<Contact> = Vec::with_capacity(self.wheels.len());
             for (i, w) in self.wheels.iter_mut().enumerate() {
                 let (fwd, right, fwd_h, hub0, hub) = tyre(w);
@@ -484,7 +496,10 @@ impl RigidBody {
                 // the wheel's own mass moves between the two. The tyre carries the static
                 // load already where it just touches, so that the ride height stays the
                 // springs' alone (see the module's notes).
-                let (tyre_f, tyre_static, n) = if omsi_suspension() {
+                let beam = beams.get(i).copied().flatten();
+                let (tyre_f, tyre_static, n) = if let Some(beam) = beam {
+                    beam
+                } else if omsi_suspension() {
                     omsi_strut(
                         w,
                         r,
@@ -580,7 +595,9 @@ impl RigidBody {
                 };
                 // the strut's force turns the body about its length from the outer width, not
                 // from where the tyre stands (see `RigidWheel::lever`): body x cross body z
-                torque += Vec3::new(0.0, -w.lever * n, 0.0);
+                if beam.is_none() {
+                    torque += Vec3::new(0.0, -w.lever * n, 0.0);
+                }
                 // and OMSI's damper reads the body's speed out there too (0x7e4899: roll rate
                 // x maxwidth / 2): the part of it the hub does not see, while the tyre carries
                 if tyre_f > 0.0 && !omsi_suspension() {
@@ -1434,30 +1451,7 @@ fn omsi_strut(
     // tyre envelope smoothing the road, had the bus float over what it drove
     // on: "like a boat on the sea".)
     let k = w.spring * w.spring_factor.max(0.0);
-    let top = hub0.z + (CLIMB * r) as f64;
-    // (nothing under it: Omsi.exe's ground query looks from 3 m over the model
-    // origin's plane, 0x7a0985 - a wheel that sank through a face at a joint of
-    // two surfaces, or into a bridge deck, found nothing within reach, the
-    // spring let go and the bus fell through the world)
-    // The spring's point is where Omsi.exe puts it (0x7e47aa): on the model's
-    // origin plane (z = 0) under the wheel, and its height over the ground is
-    // measured straight up. Measured from the hub less the `.bus` file's tyre
-    // radius instead, a mod whose tyre mesh is larger than that radius stood
-    // with its wheels drawn sunk a few centimetres into the road.
-    let plane0 = position
-        + rot
-            .mul_vec3(Vec3::new(w.attach.x, w.attach.y, 0.0) - cog)
-            .as_dvec3();
-    let under = probe(plane0.x, plane0.y, top)
-        .below
-        .or_else(|| probe(plane0.x, plane0.y, plane0.z + 3.0).below);
-    // (the road's own unevenness lifts the ground under the tyre; the ground itself stays
-    // what it is for everything that asks where it lies)
-    let t = under.map(|g| (g - plane0.z) as f32 + w.rough);
-    if let Some(g) = under {
-        w.ground_z = g;
-        w.ground_seen = true;
-    }
+    let t = track::ground_travel(w, r, hub0, position, cog, rot, probe);
     let r_out = rot.mul_vec3(w.attach - body_cog + Vec3::new(w.lever, 0.0, 0.0));
     let v_up = (velocity + omega_world.cross(r_out)).dot(up);
     let mut n = 0.0f32;
@@ -1472,21 +1466,6 @@ fn omsi_strut(
             n = (spring - w.strut.damping(w.damper, v_up)).min(w.max_force);
         }
     }
-    let travel = t.unwrap_or(-DROOP);
-    let full = if k > 1.0 { w.max_force / k } else { BUMP };
-    w.compression_rate = if w.touch.is_some() {
-        (travel.clamp(-DROOP, full) - w.compression) / h
-    } else {
-        0.0
-    };
-    w.compression = travel.clamp(-DROOP, full);
-    w.touch = t;
     let on = t.is_some_and(|t| k * t >= 0.0);
-    w.on_ground = on;
-    w.load = n.max(0.0);
-    (
-        if on { n.max(0.0) } else { 0.0 },
-        if on { n.max(0.0) } else { 0.0 },
-        n,
-    )
+    track::settle(w, t, t.unwrap_or(-DROOP), on, n, k, h)
 }

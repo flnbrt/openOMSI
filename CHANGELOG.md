@@ -18,6 +18,12 @@ describe historical releases and do not apply to current builds.
 
 ### New and improved
 
+- **An axle can say where its springs and dampers sit**: the new
+  `spring_track` and `damper_track` keys of a `[suspension]` block make the axle a rigid beam.
+  Its springs roll the body at their own spacing and its dampers damp the roll at theirs,
+  instead of at `achse_maxwidth` / 2, where OMSI 2 turns the body with them. A tyre that would
+  be pulled up from the road lifts off without a jolt. The keys work with Realistic road
+  physics on and off; an axle without them stays as it was ([Suspension](docs/SUSPENSION.md)).
 - **AI traffic can be told how patient its drivers are before they honk**: the new
   `ai_honk_factor` setting scales the 20–45 s a driver waits behind a vehicle that just stands,
   and the 15–30 s between later honks; 100 % keeps today's timing

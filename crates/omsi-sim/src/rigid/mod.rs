@@ -29,6 +29,7 @@ pub mod load;
 pub mod realism;
 #[cfg(test)]
 mod tests;
+mod track;
 mod tyre;
 
 use tyre::{track_walls, tread_step, tyre_line};
@@ -178,7 +179,8 @@ pub struct RigidWheel {
     /// How much farther out than the hub the strut's force acts (m, signed like `attach.x`).
     /// OMSI measures the spring's travel where the tyres stand - halfway between
     /// `achse_minwidth` and `achse_maxwidth`, (max + min) / 4 from the middle - but turns the
-    /// body with the force at `achse_maxwidth` / 2 (Omsi.exe 0x7e47b3 and 0x7e4bad).
+    /// body with the force at `achse_maxwidth` / 2 (Omsi.exe 0x7e47b3 and 0x7e4bad). An axle
+    /// whose `[suspension]` places its springs and dampers does not use it (see `track.rs`).
     pub lever: f32,
     pub radius: f32,
     pub driven: bool,
@@ -260,6 +262,10 @@ pub struct Strut {
     pub level_time: f32,
     /// What the levelling valve has added to the bellows' force (N).
     pub preload: f32,
+    /// Where the axle's springs and dampers sit across (m between left and right,
+    /// `[suspension]`; see `track.rs`).
+    pub spring_track: Option<f32>,
+    pub damper_track: Option<f32>,
 }
 
 impl Default for Strut {
@@ -270,6 +276,8 @@ impl Default for Strut {
             progression: 0.0,
             level_time: 4.0,
             preload: 0.0,
+            spring_track: None,
+            damper_track: None,
         }
     }
 }
@@ -283,6 +291,8 @@ impl Strut {
                 progression: s.progression,
                 level_time: s.level_time,
                 preload: 0.0,
+                spring_track: s.spring_track,
+                damper_track: s.damper_track,
             },
             None => Strut::default(),
         }

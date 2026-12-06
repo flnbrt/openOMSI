@@ -93,6 +93,8 @@ impl SuspensionKind {
 /// friction 2500        // N, dry friction of the leaves (leaf)
 /// progression 0.8      // how much stiffer at 10 cm of compression (leaf, progressive, air)
 /// level_time 4         // s, the levelling valve's time constant (air)
+/// spring_track 1.31    // m between the left and right springs
+/// damper_track 1.14    // m between the left and right dampers
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Suspension {
@@ -101,6 +103,10 @@ pub struct Suspension {
     pub friction: f32,
     pub progression: f32,
     pub level_time: f32,
+    /// Where the axle's springs and dampers sit across: the distance between the left and the
+    /// right one (m; see `omsi-sim` `rigid/track.rs`).
+    pub spring_track: Option<f32>,
+    pub damper_track: Option<f32>,
 }
 
 impl Suspension {
@@ -112,6 +118,8 @@ impl Suspension {
             friction: 0.0,
             progression: 0.0,
             level_time: 4.0,
+            spring_track: None,
+            damper_track: None,
         };
         let mut explicit_progression = false;
         for l in lines {
@@ -134,6 +142,8 @@ impl Suspension {
                     explicit_progression = true;
                 }
                 "level_time" => s.level_time = num().unwrap_or(4.0).clamp(0.2, 120.0),
+                "spring_track" => s.spring_track = num().filter(|v| *v > 0.05),
+                "damper_track" => s.damper_track = num().filter(|v| *v > 0.05),
                 _ => {}
             }
         }
@@ -1017,6 +1027,23 @@ mod tests {
         assert_eq!((front.kind, front.level_time), (SuspensionKind::Air, 6.0));
         assert_eq!((rear.kind, rear.friction), (SuspensionKind::Leaf, 3000.0));
         assert!(Suspension::for_axle(&[], 0).is_none());
+    }
+
+    #[test]
+    fn a_suspension_block_places_the_springs_and_dampers() {
+        let s = Suspension::parse(&[
+            "axle 0",
+            "spring_track 1,31 // ZF RL 75 A",
+            "damper_track 1.14",
+        ]);
+        assert_eq!((s.spring_track, s.damper_track), (Some(1.31), Some(1.14)));
+        assert_eq!(
+            s.kind,
+            SuspensionKind::Coil,
+            "the tracks alone keep OMSI's strut"
+        );
+        let none = Suspension::parse(&["type air", "spring_track 0", "damper_track x"]);
+        assert_eq!((none.spring_track, none.damper_track), (None, None));
     }
 
     #[test]
