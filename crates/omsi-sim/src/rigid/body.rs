@@ -275,7 +275,7 @@ impl RigidBody {
     }
 
     /// Apply the world impulse `p` at world offset `r` from the centre of gravity.
-    fn apply_impulse(&mut self, r: Vec3, p: Vec3) {
+    pub(super) fn apply_impulse(&mut self, r: Vec3, p: Vec3) {
         let inv = self.orientation.inverse();
         self.velocity += p / self.mass;
         self.omega += inv.mul_vec3(r).cross(inv.mul_vec3(p)) / self.inertia;
@@ -337,6 +337,20 @@ impl RigidBody {
         steer: f32,
         probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
     ) {
+        self.step_sided(dt, drive_torque, brake, steer, probe, &|_, _| None);
+    }
+
+    /// [`RigidBody::step`] with the steep faces the tyres' sides may meet (`Ground::side_face`,
+    /// read by OMSI 2's model as Omsi.exe does, see `ground_omsi`).
+    pub fn step_sided(
+        &mut self,
+        dt: f32,
+        drive_torque: f32,
+        brake: &[f32],
+        steer: f32,
+        probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
+        faces: &dyn Fn(DVec3, DVec3) -> Option<(f64, Vec3)>,
+    ) {
         // a long frame (below 20 fps) is stepped in slices of at most 50 ms, so that the
         // body covers the whole frame the clock, the odometer and the scripts count (it was
         // cut to 50 ms: at 10 fps the bus went half as far as the time went on)
@@ -368,6 +382,11 @@ impl RigidBody {
         let slices = (dt / 0.05).ceil().max(1.0) as usize;
         let mut impacts = Vec::new();
         for _ in 0..slices {
+            // (Omsi.exe's side rays, once a frame before its suspension: `ground_omsi`)
+            if omsi_suspension() && !self.realistic {
+                self.steer_axles(steer);
+                self.side_rays(faces);
+            }
             self.step_slice(dt / slices as f32, drive_torque, brake, steer, probe);
             // OMSI damps the body's pitch and roll - never its yaw - by sin(x)/x each frame,
             // x = 1.5 x sqrt(springs / mass) x frame (Omsi.exe 0x7e4f55..0x7e50b0). Its

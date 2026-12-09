@@ -140,3 +140,50 @@ pub(super) fn omsi_strut(
         normal,
     )
 }
+
+impl RigidBody {
+    /// Omsi.exe's side ray of each wheel (0x7e25a4 - 0x7e29ff): from the tyre's inner face
+    /// outwards over its width, 5 cm over the model's origin plane and as far over it as the
+    /// spring is pressed, at the axle (0x7e2600 - 0x7e26f8). Where it meets a steep face of a
+    /// spline or a surface object that the body's speed there (taken at `achse_maxwidth` / 2 on
+    /// the right, for either wheel, 0x7e2705 - 0x7e27bc) closes on, and whose normal lies
+    /// within 0.26 × e^(−speed / 5) rad of the wheel's sideways direction (towards the turning
+    /// centre's side: `kappa` and `rot_pnt_long`; 14.9° standing, 5.5° at 18 km/h, 0x7e27bf -
+    /// 0x7e2906), the body bounces off it: an impulse that turns that speed along the normal
+    /// round (twice it, 0x7e29c2 - 0x7e29e0, the impulse at 0x7b02d4). Ray 0x7aeb68 turns the
+    /// face's normal towards the wheel (0x7aec0a - 0x7aec27), so driving straight only a face
+    /// to the right of a wheel passes the test - a stop's kerb.
+    pub(super) fn side_rays(&mut self, faces: &dyn Fn(DVec3, DVec3) -> Option<(f64, Vec3)>) {
+        let rot = self.orientation;
+        let inv = rot.inverse();
+        for i in 0..self.wheels.len() {
+            let w = &self.wheels[i];
+            let side = w.attach.x.signum();
+            let width = 2.0 * w.lever.abs();
+            if w.attach.x == 0.0 || width <= 0.0 {
+                continue;
+            }
+            // (the tyre's inner face: `attach` lies between `achse_minwidth` / 2 and
+            // `achse_maxwidth` / 2, `lever` out to the latter)
+            let inner = w.attach.x - w.lever;
+            let origin = Vec3::new(inner, w.attach.y, 0.05 + w.compression.max(0.0));
+            let a = self.position + rot.mul_vec3(origin - self.cog).as_dvec3();
+            let b = a + rot.mul_vec3(Vec3::X * side * width).as_dvec3();
+            let Some((_, n)) = faces(a, b) else { continue };
+            let outer = w.attach.x.abs() + w.lever.abs();
+            let r = rot.mul_vec3(Vec3::new(outer, w.attach.y, 0.0) - self.cog);
+            let v = self.velocity + rot.mul_vec3(self.omega).cross(r);
+            let closing = -v.dot(n);
+            let u = if self.kappa == 0.0 {
+                -Vec3::X
+            } else {
+                Vec3::new(-1.0 / self.kappa, w.attach.y - self.rot_pnt_long, 0.0).normalize()
+            };
+            let angle = inv.mul_vec3(n).dot(u).clamp(-1.0, 1.0).acos();
+            if closing > 0.0 && angle < 0.26 * (-v.length() / 5.0).exp() {
+                let j = 2.0 * closing / self.inv_mass_at(r, n);
+                self.apply_impulse(r, n * j);
+            }
+        }
+    }
+}

@@ -141,6 +141,13 @@ pub trait Ground: Send + Sync {
     fn session(&self) -> Box<dyn Fn(f64, f64, f64) -> GroundProbe + '_> {
         Box::new(move |x, y, top| self.probe(x, y, top))
     }
+
+    /// The nearest steep face (a kerb's face, a platform's edge) the segment from `a` to `b`
+    /// (world) passes through: how far along it (0..1) and the face's normal, turned towards
+    /// `a`. None where the ground knows no such faces.
+    fn side_face(&self, _a: DVec3, _b: DVec3) -> Option<(f64, Vec3)> {
+        None
+    }
 }
 
 impl<F: Fn(f64, f64, f64) -> GroundProbe + Send + Sync> Ground for F {

@@ -226,6 +226,12 @@ pub struct DriveGrid {
     pub(crate) items: Vec<u32>,
     /// Per triangle, the box (min x, min y, max x, max y) outside which [`plan_weights`] never accepts a point.
     reach: Vec<[f32; 4]>,
+    /// The faces too steep to stand on (a kerb's face, a wall's side, a platform's edge), for
+    /// the side of a tyre to meet ([`DriveGrid::side_face`]), and per cell the range of
+    /// `steep_items` that lists them.
+    steep: Vec<[Vec3; 3]>,
+    steep_start: Vec<u32>,
+    steep_items: Vec<u32>,
 }
 
 impl DriveGrid {
@@ -242,6 +248,8 @@ impl DriveGrid {
             + self.items.capacity() * 4
             + self.reach.capacity() * 16
             + self.surface.capacity()
+            + self.steep.capacity() * std::mem::size_of::<[Vec3; 3]>()
+            + (self.steep_start.capacity() + self.steep_items.capacity()) * 4
     }
 
     /// Add a triangle; walls (faces steeper than about 70°) are left out, they are nothing
@@ -254,7 +262,12 @@ impl DriveGrid {
     pub fn push_kind(&mut self, p: [Vec3; 3], ridge: bool) -> bool {
         let nrm = (p[1] - p[0]).cross(p[2] - p[0]);
         let len = nrm.length();
-        if len < 1e-6 || nrm.z.abs() / len < 0.3 {
+        if len < 1e-6 {
+            return false;
+        }
+        if nrm.z.abs() / len < 0.3 {
+            // (nothing to stand on, but a face the side of a tyre meets)
+            self.steep.push(p);
             return false;
         }
         self.tris.push(p);
@@ -425,6 +438,58 @@ impl DriveGrid {
         }
         self.start = start;
         self.items = items;
+        let (steep_start, steep_items, steep) =
+            bucket(std::mem::take(&mut self.steep), n, self.cell, tile);
+        (self.steep_start, self.steep_items, self.steep) = (steep_start, steep_items, steep);
+    }
+
+    /// How many steep faces (see `steep`) the tile keeps for the tyres' sides.
+    pub fn steep_count(&self) -> usize {
+        self.steep.len()
+    }
+
+    /// The nearest steep face (see `steep`) the segment from `a` to `b` (tile-local) passes
+    /// through: how far along it (0..1) and the face's normal, turned towards `a`.
+    pub fn side_face(&self, a: Vec3, b: Vec3) -> Option<(f32, Vec3)> {
+        if self.steep_start.is_empty() {
+            return None;
+        }
+        let n = self.cells;
+        let c = |v: f32| ((v / self.cell).floor().max(0.0) as usize).min(n - 1);
+        let (x0, x1) = (c(a.x.min(b.x)), c(a.x.max(b.x)));
+        let (y0, y1) = (c(a.y.min(b.y)), c(a.y.max(b.y)));
+        let d = b - a;
+        let mut best: Option<(f32, Vec3)> = None;
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let k = y * n + x;
+                for &i in &self.steep_items
+                    [self.steep_start[k] as usize..self.steep_start[k + 1] as usize]
+                {
+                    let [p0, p1, p2] = self.steep[i as usize];
+                    // (Möller-Trumbore)
+                    let (e1, e2) = (p1 - p0, p2 - p0);
+                    let q = d.cross(e2);
+                    let det = e1.dot(q);
+                    if det.abs() < 1e-9 {
+                        continue;
+                    }
+                    let s = a - p0;
+                    let u = s.dot(q) / det;
+                    let r = s.cross(e1);
+                    let v = d.dot(r) / det;
+                    let t = e2.dot(r) / det;
+                    if u < 0.0 || v < 0.0 || u + v > 1.0 || !(0.0..=1.0).contains(&t) {
+                        continue;
+                    }
+                    if best.is_none_or(|(bt, _)| t < bt) {
+                        let nrm = e1.cross(e2).normalize();
+                        best = Some((t, if nrm.dot(d) > 0.0 { -nrm } else { nrm }));
+                    }
+                }
+            }
+        }
+        best
     }
 
     /// The faces over tile-local (x, y): the highest one not above `z_top` and the lowest one
@@ -549,5 +614,101 @@ impl DriveGrid {
             out = out.merge(Probe::of(z, z_top));
         }
         out
+    }
+}
+
+/// Triangles bucketed on `n`² cells of `cell` metres over a tile of `tile` (those wholly off
+/// it left out): per cell the range of the returned items, the items, the triangles kept.
+fn bucket(
+    tris: Vec<[Vec3; 3]>,
+    n: usize,
+    cell: f32,
+    tile: f32,
+) -> (Vec<u32>, Vec<u32>, Vec<[Vec3; 3]>) {
+    let c = |v: f32| ((v / cell).floor().max(0.0) as usize).min(n - 1);
+    let mut ranges = Vec::with_capacity(tris.len());
+    let mut keep = Vec::with_capacity(tris.len());
+    for t in tris {
+        let (lo_x, hi_x) = (
+            t[0].x.min(t[1].x).min(t[2].x),
+            t[0].x.max(t[1].x).max(t[2].x),
+        );
+        let (lo_y, hi_y) = (
+            t[0].y.min(t[1].y).min(t[2].y),
+            t[0].y.max(t[1].y).max(t[2].y),
+        );
+        if hi_x < 0.0 || hi_y < 0.0 || lo_x > tile || lo_y > tile {
+            continue;
+        }
+        ranges.push((c(lo_x), c(hi_x), c(lo_y), c(hi_y)));
+        keep.push(t);
+    }
+    let mut start = vec![0u32; n * n + 1];
+    for &(x0, x1, y0, y1) in &ranges {
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                start[y * n + x + 1] += 1;
+            }
+        }
+    }
+    for k in 0..n * n {
+        start[k + 1] += start[k];
+    }
+    let mut fill = start.clone();
+    let mut items = vec![0u32; start[n * n] as usize];
+    for (i, &(x0, x1, y0, y1)) in ranges.iter().enumerate() {
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let k = y * n + x;
+                items[fill[k] as usize] = i as u32;
+                fill[k] += 1;
+            }
+        }
+    }
+    keep.shrink_to_fit();
+    (start, items, keep)
+}
+
+#[cfg(test)]
+mod side_face_tests {
+    use super::*;
+
+    /// A kerb's face (two triangles standing on x = 5) is kept for the tyre's side, not as
+    /// ground: a sideways segment through it finds it halfway, its normal towards the
+    /// segment's start from either side; a segment along it, or above it, finds nothing.
+    #[test]
+    fn a_steep_face_is_found_by_a_segment_through_it() {
+        let mut g = DriveGrid::default();
+        let (a, b, c, d) = (
+            Vec3::new(5.0, 0.0, 0.0),
+            Vec3::new(5.0, 10.0, 0.0),
+            Vec3::new(5.0, 10.0, 0.15),
+            Vec3::new(5.0, 0.0, 0.15),
+        );
+        assert!(!g.push_kind([a, b, c], false) && !g.push_kind([a, c, d], false));
+        g.build(300.0);
+        assert!(
+            g.probe(5.0, 5.0, 1.0).below.is_none(),
+            "the face is no ground"
+        );
+        let (t, n) = g
+            .side_face(Vec3::new(4.8, 5.0, 0.05), Vec3::new(5.2, 5.0, 0.05))
+            .unwrap();
+        assert!(
+            (t - 0.5).abs() < 1e-5 && (n - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-5,
+            "{t} {n:?}"
+        );
+        let (_, n) = g
+            .side_face(Vec3::new(5.2, 5.0, 0.05), Vec3::new(4.8, 5.0, 0.05))
+            .unwrap();
+        assert!((n - Vec3::X).length() < 1e-5, "{n:?}");
+        assert!(
+            g.side_face(Vec3::new(4.8, 5.0, 0.2), Vec3::new(5.2, 5.0, 0.2))
+                .is_none()
+        );
+        assert!(
+            g.side_face(Vec3::new(4.9, 2.0, 0.05), Vec3::new(4.9, 8.0, 0.05))
+                .is_none()
+        );
     }
 }

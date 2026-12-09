@@ -643,7 +643,12 @@ impl VehicleInstance {
                     .map(|w| (w.rotation_deg, w.turned))
                     .collect()
             });
-            rb.step(dt, m_wheel, brakes, steer, probe);
+            // (and the steep faces the tyres' sides meet, which OMSI 2's model reads as
+            // Omsi.exe does: `rigid::ground_omsi`)
+            let faces = |a: glam::DVec3, b: glam::DVec3| {
+                self.contact.as_ref().and_then(|c| c.side_face(a, b))
+            };
+            rb.step_sided(dt, m_wheel, brakes, steer, probe, &faces);
             // (the turning of the rear sections' driven wheels goes on in the next step)
             for (t, d) in self.trailers.iter_mut().zip(&rb.coupled) {
                 (t.drive_spin, t.drive_slipping) = (d.spin, d.slipping);

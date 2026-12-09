@@ -83,6 +83,23 @@ impl GroundTiles {
         probe_tile(surface.map(|s| &**s), terrain.map(|t| &**t), key, x, y, top)
     }
 
+    /// The nearest steep face of the splines and surface objects (a kerb's face, a platform's
+    /// edge) the segment from `a` to `b` (world) passes through: how far along (0..1) and its
+    /// normal, turned towards `a` (see `DriveGrid::side_face`). The tile `a` lies on.
+    pub fn side_face(&self, a: glam::DVec3, b: glam::DVec3) -> Option<(f64, glam::Vec3)> {
+        let key = tile_key(a.x, a.y);
+        let surface = self.surfaces.get(&key)?;
+        let (ax, ay) = local(key, a.x, a.y);
+        let (bx, by) = local(key, b.x, b.y);
+        surface
+            .drive
+            .side_face(
+                glam::Vec3::new(ax, ay, a.z as f32),
+                glam::Vec3::new(bx, by, b.z as f32),
+            )
+            .map(|(t, n)| (t as f64, n))
+    }
+
     /// What is drawn at world (x, y) under `top`: the highest face of the splines and surface
     /// objects (as lifted for drawing) and the terrain where it is not cut away - the picture's
     /// ground, without any of the wheel rules of [`GroundTiles::drive_probe`]
@@ -383,6 +400,10 @@ type TileRefs = ((i32, i32), Option<Arc<TileSurface>>, Option<Arc<Terrain>>);
 impl crate::rigid::Ground for LiveGround {
     fn probe(&self, x: f64, y: f64, top: f64) -> GroundProbe {
         self.0.peek().drive_probe(x, y, top)
+    }
+
+    fn side_face(&self, a: glam::DVec3, b: glam::DVec3) -> Option<(f64, glam::Vec3)> {
+        self.0.peek().ground.side_face(a, b)
     }
 
     /// The world is taken once per step, and the tiles under the vehicle looked up once, not
