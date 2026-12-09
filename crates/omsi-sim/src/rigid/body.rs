@@ -503,7 +503,7 @@ impl RigidBody {
                 // the wheel's own mass moves between the two. The tyre carries the static
                 // load already where it just touches, so that the ride height stays the
                 // springs' alone (see the module's notes).
-                let (tyre_f, tyre_static, n) = if omsi_suspension() {
+                let (tyre_f, tyre_static, n, face) = if omsi_suspension() {
                     omsi_strut(
                         w,
                         r,
@@ -517,6 +517,7 @@ impl RigidBody {
                         omega_world,
                         h,
                         probe,
+                        !self.realistic,
                     )
                 } else {
                     let m_w = (w.rest_load / 9.81 * UNSPRUNG).max(40.0);
@@ -595,7 +596,7 @@ impl RigidBody {
                     }
                     w.on_ground = tyre_f > 0.0;
                     w.load = tyre_f;
-                    (tyre_f, tyre_static, n)
+                    (tyre_f, tyre_static, n, Vec3::Z)
                 };
                 // the strut's force turns the body about its length from the outer width, not
                 // from where the tyre stands (see `RigidWheel::lever`): body x cross body z
@@ -605,7 +606,14 @@ impl RigidBody {
                 if tyre_f > 0.0 && !omsi_suspension() {
                     torque.y -= (w.attach.x + w.lever) * w.damper * self.omega.y * w.lever;
                 }
-                let Some((_, slope, contact_dx)) = found[i].filter(|_| tyre_f > 0.0) else {
+                // (OMSI 2's model stands on Omsi.exe's point, see `ground_omsi`: no envelope)
+                let omsi_ground = omsi_suspension() && !self.realistic;
+                let on = if omsi_ground {
+                    (tyre_f > 0.0).then_some((0.0, 0.0, 0.0))
+                } else {
+                    found[i].filter(|_| tyre_f > 0.0)
+                };
+                let Some((_, slope, contact_dx)) = on else {
                     // off the ground the wheel keeps its turning (a brake stops it)
                     let (drive_w, brake_w) = (
                         if w.driven {
@@ -643,7 +651,18 @@ impl RigidBody {
                 let normal = (Vec3::Z - fwd_h * slope).normalize();
                 let along_up = normal.dot(up).max(0.3);
                 let carried = tyre_static.min(w.max_force * 2.0);
-                let step = (normal - up * normal.dot(up)) * (carried / along_up);
+                let mut step = (normal - up * normal.dot(up)) * (carried / along_up);
+                if omsi_ground {
+                    // Omsi.exe's split of the spring's force by the face's normal, added at the
+                    // centre of gravity (`ground_omsi`); none where the face does not face up
+                    let along_up = face.dot(up);
+                    if along_up > 0.0 {
+                        let f = (face - up * along_up) * (tyre_static / along_up);
+                        force += f;
+                        w.step_force += f.dot(fwd_h);
+                    }
+                    step = Vec3::ZERO;
+                }
                 w.step_force += step.dot(fwd_h);
                 let contact =
                     hub + (fwd_h * contact_dx.clamp(-r, r)).as_dvec3() - DVec3::Z * r as f64;
@@ -910,6 +929,14 @@ impl RigidBody {
         // tyre that finds nothing lower, to lift a body set down a little too low.
         let mut found: Vec<Option<(f64, f32, f32)>> = Vec::with_capacity(self.wheels.len());
         for i in 0..self.wheels.len() {
+            // (OMSI 2's model reads the ground as Omsi.exe, at one point: `ground_omsi`)
+            if omsi_suspension() && !self.realistic {
+                found.push(None);
+                let w = &mut self.wheels[i];
+                w.walls.clear();
+                w.step_force = 0.0;
+                continue;
+            }
             let w = &self.wheels[i];
             let (_, _, fwd_h, _, hub) = tyre(w);
             let r = w.radius;
@@ -1411,90 +1438,4 @@ impl RigidBody {
         }
         impacts
     }
-}
-
-/// Omsi.exe's strut for one wheel (see `RigidBody::step_slice`): returns the tyre's force,
-/// its static part and the strut's force.
-#[allow(clippy::too_many_arguments)]
-fn omsi_strut(
-    w: &mut RigidWheel,
-    r: f32,
-    hub0: DVec3,
-    position: DVec3,
-    cog: Vec3,
-    body_cog: Vec3,
-    rot: Quat,
-    up: Vec3,
-    velocity: Vec3,
-    omega_world: Vec3,
-    h: f32,
-    probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
-) -> (f32, f32, f32) {
-    // Omsi.exe's suspension (0x7e47aa..0x7e4de8): the body hangs straight on
-    // the ground point under each wheel. The spring pushes by how far the
-    // ground lies over the wheel's unloaded place, times `Axle_Springfactor`
-    // and `achse_feder`; below it the wheel is in the air, pushes nothing and
-    // the tyres stop holding (0x7e4b13). Pressed, the damper takes
-    // `achse_daempfer` times the body's upward speed where the strut acts
-    // (the roll rate at `achse_maxwidth` / 2, 0x7e4899), and the whole never
-    // passes `achse_maxforce` (0x7e4b71) - there is no wheel of its own mass,
-    // no tyre and no bump stop between the road and the body. (Those, with a
-    // tyre envelope smoothing the road, had the bus float over what it drove
-    // on: "like a boat on the sea".)
-    let k = w.spring * w.spring_factor.max(0.0);
-    let top = hub0.z + (CLIMB * r) as f64;
-    // (nothing under it: Omsi.exe's ground query looks from 3 m over the model
-    // origin's plane, 0x7a0985 - a wheel that sank through a face at a joint of
-    // two surfaces, or into a bridge deck, found nothing within reach, the
-    // spring let go and the bus fell through the world)
-    // The spring's point is where Omsi.exe puts it (0x7e47aa): on the model's
-    // origin plane (z = 0) under the wheel, and its height over the ground is
-    // measured straight up. Measured from the hub less the `.bus` file's tyre
-    // radius instead, a mod whose tyre mesh is larger than that radius stood
-    // with its wheels drawn sunk a few centimetres into the road.
-    let plane0 = position
-        + rot
-            .mul_vec3(Vec3::new(w.attach.x, w.attach.y, 0.0) - cog)
-            .as_dvec3();
-    let under = probe(plane0.x, plane0.y, top)
-        .below
-        .or_else(|| probe(plane0.x, plane0.y, plane0.z + 3.0).below);
-    // (the road's own unevenness lifts the ground under the tyre; the ground itself stays
-    // what it is for everything that asks where it lies)
-    let t = under.map(|g| (g - plane0.z) as f32 + w.rough);
-    if let Some(g) = under {
-        w.ground_z = g;
-        w.ground_seen = true;
-    }
-    let r_out = rot.mul_vec3(w.attach - body_cog + Vec3::new(w.lever, 0.0, 0.0));
-    let v_up = (velocity + omega_world.cross(r_out)).dot(up);
-    let mut n = 0.0f32;
-    if let Some(t) = t {
-        // (a coil strut is this and nothing else: `Strut::spring` is `k * t` for it)
-        if w.strut.kind == omsi_vehicle::vehicle::SuspensionKind::Air && k > 1.0 {
-            w.strut
-                .level(k, t, w.rest_load / k, h, w.rest_load.max(1.0));
-        }
-        let spring = w.strut.spring(k, t);
-        if spring >= 0.0 {
-            n = (spring - w.strut.damping(w.damper, v_up)).min(w.max_force);
-        }
-    }
-    let travel = t.unwrap_or(-DROOP);
-    let full = if k > 1.0 { w.max_force / k } else { BUMP };
-    w.compression_rate = if w.touch.is_some() {
-        (travel.clamp(-DROOP, full) - w.compression) / h
-    } else {
-        0.0
-    };
-    w.compression = travel.clamp(-DROOP, full);
-    w.touch = t;
-    let on = t.is_some_and(|t| k * t >= 0.0);
-    w.on_ground = on;
-    w.load = n.max(0.0);
-    (
-        if on { n.max(0.0) } else { 0.0 },
-        if on { n.max(0.0) } else { 0.0 },
-        n,
-    )
 }

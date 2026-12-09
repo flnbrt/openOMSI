@@ -31,6 +31,7 @@ use omsi_vehicle::Vehicle;
 
 mod anchor;
 mod body;
+mod ground_omsi;
 pub mod load;
 pub mod realism;
 mod settle;
@@ -40,6 +41,7 @@ mod surface;
 mod tests;
 mod tyre;
 
+use ground_omsi::omsi_strut;
 use tyre::{track_walls, tread_step, tyre_line};
 
 /// How far a wheel may hang below its unloaded position (m).
