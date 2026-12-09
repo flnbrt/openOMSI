@@ -337,11 +337,11 @@ impl RigidBody {
         steer: f32,
         probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
     ) {
-        self.step_sided(dt, drive_torque, brake, steer, probe, &|_, _| None);
+        self.step_sided(dt, drive_torque, brake, steer, probe, None);
     }
 
-    /// [`RigidBody::step`] with the steep faces the tyres' sides may meet (`Ground::side_face`,
-    /// read by OMSI 2's model as Omsi.exe does, see `ground_omsi`).
+    /// [`RigidBody::step`] with the faces of the `ground` OMSI 2's model reads as Omsi.exe does
+    /// (`Ground::face_normal`, `Ground::side_face`; see `ground_omsi`).
     pub fn step_sided(
         &mut self,
         dt: f32,
@@ -349,7 +349,7 @@ impl RigidBody {
         brake: &[f32],
         steer: f32,
         probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
-        faces: &dyn Fn(DVec3, DVec3) -> Option<(f64, Vec3)>,
+        ground: Option<&dyn Ground>,
     ) {
         // a long frame (below 20 fps) is stepped in slices of at most 50 ms, so that the
         // body covers the whole frame the clock, the odometer and the scripts count (it was
@@ -385,9 +385,16 @@ impl RigidBody {
             // (Omsi.exe's side rays, once a frame before its suspension: `ground_omsi`)
             if omsi_suspension() && !self.realistic {
                 self.steer_axles(steer);
-                self.side_rays(faces);
+                self.side_rays(&|a, b| ground.and_then(|g| g.side_face(a, b)));
             }
-            self.step_slice(dt / slices as f32, drive_torque, brake, steer, probe);
+            self.step_slice(
+                dt / slices as f32,
+                drive_torque,
+                brake,
+                steer,
+                probe,
+                ground,
+            );
             // OMSI damps the body's pitch and roll - never its yaw - by sin(x)/x each frame,
             // x = 1.5 x sqrt(springs / mass) x frame (Omsi.exe 0x7e4f55..0x7e50b0). Its
             // frames are OMSI's (its options.cfg caps them at 30 a second): taken per frame
@@ -437,6 +444,7 @@ impl RigidBody {
         brake: &[f32],
         steer: f32,
         probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
+        ground: Option<&dyn Ground>,
     ) {
         self.steer_axles(steer);
         // (substeps of at most ~4 ms whatever the frame: a frame held up by loading - 50 ms -
@@ -536,7 +544,7 @@ impl RigidBody {
                         omega_world,
                         h,
                         probe,
-                        !self.realistic,
+                        (!self.realistic).then_some(ground),
                     )
                 } else {
                     let m_w = (w.rest_load / 9.81 * UNSPRUNG).max(40.0);

@@ -17,7 +17,8 @@
 
 use super::*;
 
-/// The normal of the face at (x, y), whose height there is `z`: from the ground a few
+/// The normal of the face at (x, y), whose height there is `z`, where the ground does not
+/// give its faces' own (`Ground::face_normal`; a test's ground): from the ground a few
 /// millimetres either side, along x and along y, each time on the side that lies nearer the
 /// face's own height - the same face, not the one beyond an edge it lies at (a step's corner
 /// read from both sides would be a slope as steep as the step over two centimetres).
@@ -57,7 +58,7 @@ pub(super) fn omsi_strut(
     omega_world: Vec3,
     h: f32,
     probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
-    omsi_ground: bool,
+    omsi_ground: Option<Option<&dyn Ground>>,
 ) -> (f32, f32, f32, Vec3) {
     // Omsi.exe's suspension (0x7e47aa..0x7e4de8): the body hangs straight on
     // the ground point under each wheel. The spring pushes by how far the
@@ -87,7 +88,7 @@ pub(super) fn omsi_strut(
             .mul_vec3(Vec3::new(w.attach.x, w.attach.y, 0.0) - cog)
             .as_dvec3();
     let reach = plane0.z + 3.0;
-    let top = if omsi_ground {
+    let top = if omsi_ground.is_some() {
         reach
     } else {
         hub0.z + (CLIMB * r) as f64
@@ -96,8 +97,10 @@ pub(super) fn omsi_strut(
         .below
         .or_else(|| probe(plane0.x, plane0.y, reach).below);
     // (and the face's normal, which splits the spring's force: see `face_normal`)
-    let normal = match under {
-        Some(g) if omsi_ground => face_normal(probe, plane0.x, plane0.y, g, top),
+    let normal = match (under, omsi_ground) {
+        (Some(g), Some(ground)) => ground
+            .and_then(|ground| ground.face_normal(plane0.x, plane0.y, g))
+            .unwrap_or_else(|| face_normal(probe, plane0.x, plane0.y, g, top)),
         _ => Vec3::Z,
     };
     // (the road's own unevenness lifts the ground under the tyre; the ground itself stays

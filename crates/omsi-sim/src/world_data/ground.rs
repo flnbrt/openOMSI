@@ -100,6 +100,28 @@ impl GroundTiles {
             .map(|(t, n)| (t as f64, n))
     }
 
+    /// The normal of the face at world (x, y) at height `z` (see `Ground::face_normal`): the
+    /// road face there (a `.surf` map's relief over it, up to 2 cm, is no slope of the face),
+    /// else the terrain's.
+    pub fn face_normal(&self, x: f64, y: f64, z: f64) -> Option<glam::Vec3> {
+        let key = tile_key(x, y);
+        let (lx, ly) = local(key, x, y);
+        let (surface, terrain) = self.tile(key);
+        if let Some((h, n)) = surface.and_then(|s| s.drive.surface_below(lx, ly, z as f32 + 0.03)) {
+            if (h as f64 - z).abs() <= 0.03 {
+                return Some(n);
+            }
+        }
+        let t = terrain?;
+        let d = 0.25f32;
+        let at = |dx: f32, dy: f32| omsi_geometry::terrain_height(t, lx + dx, ly + dy);
+        let (gx, gy) = (
+            (at(d, 0.0) - at(-d, 0.0)) / (2.0 * d),
+            (at(0.0, d) - at(0.0, -d)) / (2.0 * d),
+        );
+        Some(glam::Vec3::new(-gx, -gy, 1.0).normalize())
+    }
+
     /// What is drawn at world (x, y) under `top`: the highest face of the splines and surface
     /// objects (as lifted for drawing) and the terrain where it is not cut away - the picture's
     /// ground, without any of the wheel rules of [`GroundTiles::drive_probe`]
@@ -404,6 +426,10 @@ impl crate::rigid::Ground for LiveGround {
 
     fn side_face(&self, a: glam::DVec3, b: glam::DVec3) -> Option<(f64, glam::Vec3)> {
         self.0.peek().ground.side_face(a, b)
+    }
+
+    fn face_normal(&self, x: f64, y: f64, z: f64) -> Option<glam::Vec3> {
+        self.0.peek().ground.face_normal(x, y, z)
     }
 
     /// The world is taken once per step, and the tiles under the vehicle looked up once, not

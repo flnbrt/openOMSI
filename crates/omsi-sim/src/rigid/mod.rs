@@ -148,6 +148,13 @@ pub trait Ground: Send + Sync {
     fn side_face(&self, _a: DVec3, _b: DVec3) -> Option<(f64, Vec3)> {
         None
     }
+
+    /// The normal of the face at world (x, y) whose height there is `z` (the face itself, not
+    /// a texture's relief over it). None where the ground does not know its faces; OMSI 2's
+    /// model then reads the normal off the heights round the point.
+    fn face_normal(&self, _x: f64, _y: f64, _z: f64) -> Option<Vec3> {
+        None
+    }
 }
 
 impl<F: Fn(f64, f64, f64) -> GroundProbe + Send + Sync> Ground for F {
