@@ -148,6 +148,7 @@ fn the_side_ray_bounces_a_bus_off_a_face_on_its_right() {
         let x0 = side * (w.attach.x.abs() as f64 + 0.25 * w.lever.abs() as f64);
         let v = 0.3 * side as f32;
         rb.velocity.x = v;
+        rb.holding = true;
         rb.side_rays(&face_at(x0));
         // (the tyres' grip takes a sideways push away within a frame anyway: the ray alone)
         if bounce {
@@ -158,8 +159,11 @@ fn the_side_ray_bounces_a_bus_off_a_face_on_its_right() {
                 "not bounced off the right: {}",
                 rb.velocity.x
             );
+            // (a bounce leaves the tyres sliding, 0x7e29e7)
+            assert!(!rb.holding, "still holding after a bounce");
         } else {
             assert_eq!(rb.velocity.x, v, "bounced off the left");
+            assert!(rb.holding, "the holding state changed without a bounce");
         }
     }
     // faces 12° and 20° off the bus's length, on the right: 0.26 rad × e^(−0.3 / 5) is 14°

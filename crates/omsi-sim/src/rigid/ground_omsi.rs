@@ -12,8 +12,9 @@
 //! beside it, pushes nothing; a sloped one (a kerb's chamfer, a ramp, the side of a speed
 //! cushion) pushes the body down its slope. There is no envelope,
 //! no step the tyre climbs and no limit to how high the ground may lie. Omsi.exe stops a wheel
-//! at a spline's or an object's face only with a second, sideways ray (0x7e26f8); until that
-//! is read here, the faces higher than `CLIMB` radii that `track_walls` keeps stop the wheel.
+//! at a spline's or an object's face only with a second, sideways ray (0x7e26f8,
+//! `side_rays` below); a face met across the wheel's path is driven onto. The body's
+//! collision with objects stays as it is.
 
 use super::*;
 
@@ -186,6 +187,9 @@ impl RigidBody {
             if closing > 0.0 && angle < 0.26 * (-v.length() / 5.0).exp() {
                 let j = 2.0 * closing / self.inv_mass_at(r, n);
                 self.apply_impulse(r, n * j);
+                // (and the tyres slide until they hold again, 0x7e29e7: the bounce's
+                // sideways kick is not taken straight back by the holding state)
+                self.holding = false;
             }
         }
     }
