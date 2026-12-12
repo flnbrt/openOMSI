@@ -236,6 +236,7 @@ pub(crate) fn drive_graphics_apply(
 }
 
 fn finish_graphics_apply(app: &mut App) {
+    app.menus.graphics_apply = None;
     app.gfx.loading.finish();
     app.menus.graphics_before = None;
     let draft = GRAPHICS_DRAFT
@@ -303,6 +304,10 @@ pub(super) fn overlay(current: &mut serde_json::Value, before: &serde_json::Valu
 }
 
 pub(crate) fn cancel_graphics_changes(app: &mut App) {
+    // Confirmation hands the draft to the rebuild; dismissing the menu must not undo it.
+    if app.menus.graphics_apply.is_some() {
+        return;
+    }
     let Some(before) = app.menus.graphics_before.take() else {
         return;
     };

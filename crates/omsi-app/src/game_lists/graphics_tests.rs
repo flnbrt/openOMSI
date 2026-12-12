@@ -59,6 +59,20 @@ fn closing_settings_with_a_new_frame_limit_offers_apply_or_cancel() {
             app.close_game_menu();
             assert!(app.menus.game_menu.is_none(), "{route}");
             assert_eq!(app.settings.max_fps, expected, "{route}: {action}");
+            if action == "graphics_confirm" {
+                assert!(matches!(
+                    app.menus.graphics_apply,
+                    Some(GraphicsApply::Queued)
+                ));
+                assert!(app.menus.graphics_before.is_some());
+                assert_eq!(omsi_launcher_lib::get_settings().unwrap()["max_fps"], 60);
+                // Complete the asynchronous handoff without creating a GPU or event loop.
+                finish_graphics_apply(&mut app);
+                assert!(app.menus.graphics_apply.is_none());
+                assert!(app.menus.graphics_before.is_none());
+            } else {
+                assert!(app.menus.graphics_apply.is_none());
+            }
             assert_eq!(
                 omsi_launcher_lib::get_settings().unwrap()["max_fps"],
                 expected,
