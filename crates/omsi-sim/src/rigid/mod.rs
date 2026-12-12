@@ -41,8 +41,8 @@ mod surface;
 mod tests;
 mod tyre;
 
-use ground_omsi::omsi_strut;
-use tyre::{track_walls, tread_step, tyre_line};
+use ground_omsi::{omsi_split, omsi_strut};
+use tyre::{track_walls, tread_step, tyre_force, tyre_line};
 
 /// How far a wheel may hang below its unloaded position (m).
 pub const DROOP: f32 = 0.15;

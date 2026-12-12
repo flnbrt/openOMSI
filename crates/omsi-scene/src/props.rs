@@ -844,7 +844,7 @@ impl World {
                     + r.terrain.heights.capacity() * 4;
             }
         }
-        let (mut rasters, mut drive, mut tris, mut steep) = (0usize, 0usize, 0usize, 0usize);
+        let (mut rasters, mut drive, mut tris) = (0usize, 0usize, 0usize);
         let data = self.data.peek();
         let surfaces = &data.ground.surfaces;
         for sf in surfaces.values() {
@@ -852,7 +852,6 @@ impl World {
             rasters += r;
             drive += d;
             tris += sf.drive.tris.len();
-            steep += sf.drive.steep_count();
         }
         let terrains: usize = data
             .ground
@@ -862,7 +861,7 @@ impl World {
             .sum();
         let vehicle_textures = self.vehicle_textures.lock().len();
         format!(
-            "CPU: {} object types {:.0} MB of meshes, {} staged tiles {:.0} MB, {} surfaces {:.0} MB rasters + {:.0} MB wheel grids ({} faces, {} steep), terrains {:.0} MB, decoded textures held {:.0} MB; {} vehicle textures, {} vehicle sets on the GPU",
+            "CPU: {} object types {:.0} MB of meshes, {} staged tiles {:.0} MB, {} surfaces {:.0} MB rasters + {:.0} MB wheel grids ({} faces), terrains {:.0} MB, decoded textures held {:.0} MB; {} vehicle textures, {} vehicle sets on the GPU",
             types.len(),
             mb(type_bytes),
             staged_n,
@@ -871,7 +870,6 @@ impl World {
             mb(rasters),
             mb(drive),
             tris,
-            steep,
             mb(terrains),
             mb(self.textures.held_bytes()),
             vehicle_textures,

@@ -1,3 +1,4 @@
+use super::walls::climb_in;
 use super::*;
 use crate::rigid::ground_omsi::face_normal;
 

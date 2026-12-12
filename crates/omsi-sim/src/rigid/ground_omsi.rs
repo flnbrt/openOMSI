@@ -145,6 +145,18 @@ pub(super) fn omsi_strut(
     )
 }
 
+/// Omsi.exe's split of a wheel's spring force `tyre_static` by the normal of the face it
+/// stands on (0x7e4c9e - 0x7e4d5b): the part not along the body's `up` axis, added at the
+/// centre of gravity with no moment (0x7e2b5e - 0x7e2b9b); none where the face does not face up.
+pub(super) fn omsi_split(face: Vec3, up: Vec3, tyre_static: f32) -> Vec3 {
+    let along_up = face.dot(up);
+    if along_up > 0.0 {
+        (face - up * along_up) * (tyre_static / along_up)
+    } else {
+        Vec3::ZERO
+    }
+}
+
 impl RigidBody {
     /// Omsi.exe's side ray of each wheel (0x7e25a4 - 0x7e29ff): from the tyre's inner face
     /// outwards over its width, 5 cm over the model's origin plane and as far over it as the

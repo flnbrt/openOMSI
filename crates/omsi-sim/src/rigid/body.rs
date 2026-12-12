@@ -574,24 +574,7 @@ impl RigidBody {
                         w.ground_z = need - r as f64;
                         w.ground_seen = true;
                     }
-                    let (tyre_f, tyre_static) = match touch {
-                        // (a wheel that cannot reach the ground at full droop hangs in the air)
-                        Some(t) if t >= -DROOP - 0.05 => {
-                            let pen = t - w.compression;
-                            let closing = w
-                                .touch
-                                .map(|p| ((t - p) / h).clamp(-3.0, 3.0))
-                                .unwrap_or(0.0)
-                                - w.compression_rate;
-                            let s = w.tyre_k * pen + w.rest_load;
-                            if s > 0.0 {
-                                ((s + w.tyre_c * closing).clamp(0.0, w.max_force * 3.0), s)
-                            } else {
-                                (0.0, 0.0)
-                            }
-                        }
-                        _ => (0.0, 0.0),
-                    };
+                    let (tyre_f, tyre_static) = tyre_force(w, touch, h);
                     w.touch = touch;
                     // the strut: spring, a digressive damper (a kerb struck at speed must not fire
                     // the body into the air) and the bump stop, a stiff rubber block; as a whole it
@@ -635,14 +618,7 @@ impl RigidBody {
                 if tyre_f > 0.0 && !omsi_suspension() {
                     torque.y -= (w.attach.x + w.lever) * w.damper * self.omega.y * w.lever;
                 }
-                // (OMSI 2's model stands on Omsi.exe's point, see `ground_omsi`: no envelope)
-                let omsi_ground = omsi_suspension() && !self.realistic;
-                let on = if omsi_ground {
-                    (tyre_f > 0.0).then_some((0.0, 0.0, 0.0))
-                } else {
-                    found[i].filter(|_| tyre_f > 0.0)
-                };
-                let Some((_, slope, contact_dx)) = on else {
+                let Some((_, slope, contact_dx)) = found[i].filter(|_| tyre_f > 0.0) else {
                     // off the ground the wheel keeps its turning (a brake stops it)
                     let (drive_w, brake_w) = (
                         if w.driven {
@@ -681,16 +657,11 @@ impl RigidBody {
                 let along_up = normal.dot(up).max(0.3);
                 let carried = tyre_static.min(w.max_force * 2.0);
                 let mut step = (normal - up * normal.dot(up)) * (carried / along_up);
-                if omsi_ground {
-                    // Omsi.exe's split of the spring's force by the face's normal, added at the
-                    // centre of gravity (`ground_omsi`); none where the face does not face up
-                    let along_up = face.dot(up);
-                    if along_up > 0.0 {
-                        let f = (face - up * along_up) * (tyre_static / along_up);
-                        force += f;
-                        w.step_force += f.dot(fwd_h);
-                    }
-                    step = Vec3::ZERO;
+                if omsi_suspension() && !self.realistic {
+                    // (Omsi.exe's split by the face's normal, at the centre of gravity)
+                    let f = omsi_split(face, up, tyre_static);
+                    (force, step) = (force + f, Vec3::ZERO);
+                    w.step_force += f.dot(fwd_h);
                 }
                 w.step_force += step.dot(fwd_h);
                 let contact =
@@ -796,7 +767,6 @@ impl RigidBody {
                 .collect();
             // (OMSI 2's model holds a braked body that stands as a whole: see `stand`)
             let stands = self.stands(&contacts, &standing, outer, rot);
-            self.stood = stands;
             let hold = |axis: Vec3, mass: f32, cap: &dyn Fn(&Contact) -> f32| -> Vec<f32> {
                 let need = -outer.dot(axis) - self.velocity.dot(axis) * mass / h;
                 let total: f32 = standing.iter().map(|&k| cap(&contacts[k])).sum();
@@ -959,9 +929,10 @@ impl RigidBody {
         // tyre that finds nothing lower, to lift a body set down a little too low.
         let mut found: Vec<Option<(f64, f32, f32)>> = Vec::with_capacity(self.wheels.len());
         for i in 0..self.wheels.len() {
-            // (OMSI 2's model reads the ground as Omsi.exe, at one point: `ground_omsi`)
+            // (OMSI 2's model reads the ground as Omsi.exe, at one point and with no
+            // envelope: `ground_omsi`; the slope and the contact's offset are 0)
             if omsi_suspension() && !self.realistic {
-                found.push(None);
+                found.push(Some((0.0, 0.0, 0.0)));
                 let w = &mut self.wheels[i];
                 w.walls.clear();
                 w.step_force = 0.0;

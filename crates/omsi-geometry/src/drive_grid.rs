@@ -443,11 +443,6 @@ impl DriveGrid {
         (self.steep_start, self.steep_items, self.steep) = (steep_start, steep_items, steep);
     }
 
-    /// How many steep faces (see `steep`) the tile keeps for the tyres' sides.
-    pub fn steep_count(&self) -> usize {
-        self.steep.len()
-    }
-
     /// The nearest steep face (see `steep`) the segment from `a` to `b` (tile-local) passes
     /// through: how far along it (0..1) and the face's normal, turned towards `a`.
     pub fn side_face(&self, a: Vec3, b: Vec3) -> Option<(f32, Vec3)> {

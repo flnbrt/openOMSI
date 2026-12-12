@@ -385,3 +385,26 @@ fn find_face(is_wall: &dyn Fn(DVec2) -> bool, hub2: DVec2, dir: Vec2, d: f32) ->
     }
     WallFace { point, normal }
 }
+
+/// The tyre's force on the wheel and its static part, for a tyre whose ground lies `touch` over
+/// the wheel's unloaded place (`None`: nothing under it); a wheel that cannot reach the ground at
+/// full droop hangs in the air.
+pub(super) fn tyre_force(w: &RigidWheel, touch: Option<f32>, h: f32) -> (f32, f32) {
+    match touch {
+        Some(t) if t >= -DROOP - 0.05 => {
+            let pen = t - w.compression;
+            let closing = w
+                .touch
+                .map(|p| ((t - p) / h).clamp(-3.0, 3.0))
+                .unwrap_or(0.0)
+                - w.compression_rate;
+            let s = w.tyre_k * pen + w.rest_load;
+            if s > 0.0 {
+                ((s + w.tyre_c * closing).clamp(0.0, w.max_force * 3.0), s)
+            } else {
+                (0.0, 0.0)
+            }
+        }
+        _ => (0.0, 0.0),
+    }
+}
