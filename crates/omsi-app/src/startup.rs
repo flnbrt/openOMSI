@@ -939,5 +939,4 @@ pub(crate) fn attach_parent_console() {
 }
 
 #[cfg(test)]
-#[path = "startup_tests.rs"]
-mod own_key_tests;
+include!("startup_tests.rs");

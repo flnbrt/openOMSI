@@ -795,18 +795,7 @@ impl RigidBody {
                     .mul_vec3(c.r)
                     .cross(rot.inverse().mul_vec3(f_world));
             }
-            // Driving and braking pitch the body by the tyres' pull at their patches, a lever
-            // of the centre of gravity's height over the road. Omsi.exe adds the wheels'
-            // drive and brake torques on top (0x7e46a5: (drive - brake) x d/2 besides
-            // [schwerpunkt] x the pull, 0x7e4702), the lever a radius longer, and not while
-            // the bus stands with its brakes holding (0x7e4660); OMSI 2's model keeps that.
-            // The realistic model does not: those torques act between the wheel and the
-            // body and pitch the whole bus no further.
-            if !self.realistic && self.velocity.dot(body_fwd).abs() > 0.2 {
-                let r = self.wheels.iter().map(|w| w.radius).sum::<f32>()
-                    / self.wheels.len().max(1) as f32;
-                torque.x += long_sum * r;
-            }
+            torque.x += self.drive_pitch(long_sum, body_fwd);
             if !stands {
                 (force, torque) = self.hold_across(
                     &contacts, &longs, force, torque, rot, body_fwd, train_axis, towed, h,
@@ -1017,6 +1006,23 @@ impl RigidBody {
     }
 
     /// The tyres' hold across, solved over the substep with everything else that pushes the
+    fn drive_pitch(&self, long_sum: f32, body_fwd: Vec3) -> f32 {
+        // Driving and braking pitch the body by the tyres' pull at their patches, a lever
+        // of the centre of gravity's height over the road. Omsi.exe adds the wheels'
+        // drive and brake torques on top (0x7e46a5: (drive - brake) x d/2 besides
+        // [schwerpunkt] x the pull, 0x7e4702), the lever a radius longer, and not while
+        // the bus stands with its brakes holding (0x7e4660); OMSI 2's model keeps that.
+        // The realistic model does not: those torques act between the wheel and the
+        // body and pitch the whole bus no further.
+        if !self.realistic && self.velocity.dot(body_fwd).abs() > 0.2 {
+            let radius =
+                self.wheels.iter().map(|w| w.radius).sum::<f32>() / self.wheels.len().max(1) as f32;
+            long_sum * radius
+        } else {
+            0.0
+        }
+    }
+
     /// body; returns the force and the torque with it.
     #[allow(clippy::too_many_arguments)]
     fn hold_across(
