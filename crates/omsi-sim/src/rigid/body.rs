@@ -387,7 +387,9 @@ impl RigidBody {
             // (Omsi.exe's side rays, once a frame before its suspension: `ground_omsi`)
             if omsi_suspension() && !self.realistic {
                 self.steer_axles(steer);
-                self.side_rays(&|a, b| ground.and_then(|g| g.side_face(a, b)));
+                self.side_rays(&|segment_start, segment_end| {
+                    ground.and_then(|ground| ground.side_face(segment_start, segment_end))
+                });
             }
             self.step_slice(
                 dt / slices as f32,
@@ -532,93 +534,97 @@ impl RigidBody {
                 // the wheel's own mass moves between the two. The tyre carries the static
                 // load already where it just touches, so that the ride height stays the
                 // springs' alone (see the module's notes).
-                let (tyre_f, tyre_static, n, face) = if omsi_suspension() {
-                    omsi_strut(
-                        w,
-                        r,
-                        hub0,
-                        position,
-                        cog,
-                        self.cog,
-                        rot,
-                        up,
-                        self.velocity,
-                        omega_world,
-                        h,
-                        probe,
-                        (!self.realistic).then_some(ground),
-                    )
-                } else {
-                    let m_w = (w.rest_load / 9.81 * UNSPRUNG).max(40.0);
-                    let k = w.spring * w.spring_factor.max(0.05);
-                    // How far the ground under the tyre can rise within a substep: a tyre rolls up
-                    // a step along its envelope, never steeper than 2.4 (see CLIMB). A reading
-                    // that leaps higher (a kerb's edge or a surface object's rim caught for one
-                    // substep: +25 cm under the Urbino's front wheel at a Spandau kerb) is
-                    // climbed at that pace - taken at once it struck the wheel with 260 kN and
-                    // threw it into its arch.
-                    let v_along = (self.velocity
-                        + omega_world.cross((hub - self.position).as_vec3()))
-                    .dot(fwd_h)
-                    .abs();
-                    let max_rise = (v_along.max(0.5) * 2.4 + 0.3) * h;
-                    let need = found[i].map(|(need, _, _)| {
-                        if w.ground_seen {
-                            need.min(w.ground_z + r as f64 + max_rise as f64)
-                        } else {
-                            need
-                        }
-                    });
-                    let touch = need.map(|need| ((need - hub0.z) / up.z.max(0.3) as f64) as f32);
-                    if let Some(need) = need {
-                        w.ground_z = need - r as f64;
-                        w.ground_seen = true;
-                    }
-                    let (tyre_f, tyre_static) = tyre_force(w, touch, h);
-                    w.touch = touch;
-                    // the strut: spring, a digressive damper (a kerb struck at speed must not fire
-                    // the body into the air) and the bump stop, a stiff rubber block; as a whole it
-                    // takes no more than three times the load it is built for (`achse_maxforce`)
-                    // (the spring only pushes: below its unloaded length the wheel hangs on the
-                    // damper, which also works on the rebound)
-                    // (OMSI: spring and damper together never pass more than `achse_maxforce`;
-                    // beyond it the bump stop, a rubber block of its own, takes over)
-                    let c = w.compression;
-                    let rate_c = w.compression_rate.clamp(-1.5, 1.5);
-                    let bump = if c > BUMP {
-                        (w.spring * 10.0 * (c - BUMP)).min(w.max_force * 2.0)
+                let (tyre_normal_force, static_tyre_force, strut_force, face_normal) =
+                    if omsi_suspension() {
+                        omsi_strut(
+                            w,
+                            r,
+                            hub0,
+                            position,
+                            cog,
+                            self.cog,
+                            rot,
+                            up,
+                            self.velocity,
+                            omega_world,
+                            h,
+                            probe,
+                            (!self.realistic).then_some(ground),
+                        )
                     } else {
-                        0.0
+                        let m_w = (w.rest_load / 9.81 * UNSPRUNG).max(40.0);
+                        let k = w.spring * w.spring_factor.max(0.05);
+                        // How far the ground under the tyre can rise within a substep: a tyre rolls up
+                        // a step along its envelope, never steeper than 2.4 (see CLIMB). A reading
+                        // that leaps higher (a kerb's edge or a surface object's rim caught for one
+                        // substep: +25 cm under the Urbino's front wheel at a Spandau kerb) is
+                        // climbed at that pace - taken at once it struck the wheel with 260 kN and
+                        // threw it into its arch.
+                        let v_along = (self.velocity
+                            + omega_world.cross((hub - self.position).as_vec3()))
+                        .dot(fwd_h)
+                        .abs();
+                        let max_rise = (v_along.max(0.5) * 2.4 + 0.3) * h;
+                        let need = found[i].map(|(need, _, _)| {
+                            if w.ground_seen {
+                                need.min(w.ground_z + r as f64 + max_rise as f64)
+                            } else {
+                                need
+                            }
+                        });
+                        let touch =
+                            need.map(|need| ((need - hub0.z) / up.z.max(0.3) as f64) as f32);
+                        if let Some(need) = need {
+                            w.ground_z = need - r as f64;
+                            w.ground_seen = true;
+                        }
+                        let (tyre_normal_force, static_tyre_force) = tyre_force(w, touch, h);
+                        w.touch = touch;
+                        // the strut: spring, a digressive damper (a kerb struck at speed must not fire
+                        // the body into the air) and the bump stop, a stiff rubber block; as a whole it
+                        // takes no more than three times the load it is built for (`achse_maxforce`)
+                        // (the spring only pushes: below its unloaded length the wheel hangs on the
+                        // damper, which also works on the rebound)
+                        // (OMSI: spring and damper together never pass more than `achse_maxforce`;
+                        // beyond it the bump stop, a rubber block of its own, takes over)
+                        let c = w.compression;
+                        let rate_c = w.compression_rate.clamp(-1.5, 1.5);
+                        let bump = if c > BUMP {
+                            (w.spring * 10.0 * (c - BUMP)).min(w.max_force * 2.0)
+                        } else {
+                            0.0
+                        };
+                        let strut_force = (k * c.max(0.0) + w.damper * rate_c)
+                            .clamp(-w.max_force * 0.5, w.max_force)
+                            + bump;
+                        // the wheel moves against the body, which is itself accelerated by what holds
+                        // it up (`accel_body.z`, 9.81 m/s² standing, 0 in the air: a wheel off a kerb
+                        // drops, a wheel of a body in the air does not) - semi-implicit Euler, stable
+                        // with the stiff tyre at these steps
+                        w.compression_rate +=
+                            ((tyre_normal_force - strut_force) / m_w - self.accel_body.z) * h;
+                        w.compression += w.compression_rate * h;
+                        if w.compression < -DROOP {
+                            w.compression = -DROOP;
+                            w.compression_rate = w.compression_rate.max(0.0);
+                        } else if w.compression > BUMP + 0.08 {
+                            w.compression = BUMP + 0.08;
+                            w.compression_rate = w.compression_rate.min(0.0);
+                        }
+                        w.on_ground = tyre_normal_force > 0.0;
+                        w.load = tyre_normal_force;
+                        (tyre_normal_force, static_tyre_force, strut_force, Vec3::Z)
                     };
-                    let n = (k * c.max(0.0) + w.damper * rate_c)
-                        .clamp(-w.max_force * 0.5, w.max_force)
-                        + bump;
-                    // the wheel moves against the body, which is itself accelerated by what holds
-                    // it up (`accel_body.z`, 9.81 m/s² standing, 0 in the air: a wheel off a kerb
-                    // drops, a wheel of a body in the air does not) - semi-implicit Euler, stable
-                    // with the stiff tyre at these steps
-                    w.compression_rate += ((tyre_f - n) / m_w - self.accel_body.z) * h;
-                    w.compression += w.compression_rate * h;
-                    if w.compression < -DROOP {
-                        w.compression = -DROOP;
-                        w.compression_rate = w.compression_rate.max(0.0);
-                    } else if w.compression > BUMP + 0.08 {
-                        w.compression = BUMP + 0.08;
-                        w.compression_rate = w.compression_rate.min(0.0);
-                    }
-                    w.on_ground = tyre_f > 0.0;
-                    w.load = tyre_f;
-                    (tyre_f, tyre_static, n, Vec3::Z)
-                };
                 // the strut's force turns the body about its length from the outer width, not
                 // from where the tyre stands (see `RigidWheel::lever`): body x cross body z
-                torque += Vec3::new(0.0, -w.lever * n, 0.0);
+                torque += Vec3::new(0.0, -w.lever * strut_force, 0.0);
                 // and OMSI's damper reads the body's speed out there too (0x7e4899: roll rate
                 // x maxwidth / 2): the part of it the hub does not see, while the tyre carries
-                if tyre_f > 0.0 && !omsi_suspension() {
+                if tyre_normal_force > 0.0 && !omsi_suspension() {
                     torque.y -= (w.attach.x + w.lever) * w.damper * self.omega.y * w.lever;
                 }
-                let Some((_, slope, contact_dx)) = found[i].filter(|_| tyre_f > 0.0) else {
+                let Some((_, slope, contact_dx)) = found[i].filter(|_| tyre_normal_force > 0.0)
+                else {
                     // off the ground the wheel keeps its turning (a brake stops it)
                     let (drive_w, brake_w) = (
                         if w.driven {
@@ -639,7 +645,7 @@ impl RigidBody {
                     w.turned += w.spin * h;
                     // the tyre off the ground (or nothing under it: the edge of the loaded
                     // world): the strut still pushes on the body
-                    let f = f_world + up * n;
+                    let f = f_world + up * strut_force;
                     force += f;
                     torque += rot
                         .inverse()
@@ -655,13 +661,13 @@ impl RigidBody {
                 // wheel's own mass.
                 let normal = (Vec3::Z - fwd_h * slope).normalize();
                 let along_up = normal.dot(up).max(0.3);
-                let carried = tyre_static.min(w.max_force * 2.0);
+                let carried = static_tyre_force.min(w.max_force * 2.0);
                 let mut step = (normal - up * normal.dot(up)) * (carried / along_up);
                 if omsi_suspension() && !self.realistic {
                     // (Omsi.exe's split by the face's normal, at the centre of gravity)
-                    let f = omsi_split(face, up, tyre_static);
-                    (force, step) = (force + f, Vec3::ZERO);
-                    w.step_force += f.dot(fwd_h);
+                    let slope_force = omsi_split(face_normal, up, static_tyre_force);
+                    (force, step) = (force + slope_force, Vec3::ZERO);
+                    w.step_force += slope_force.dot(fwd_h);
                 }
                 w.step_force += step.dot(fwd_h);
                 let contact =
@@ -672,12 +678,12 @@ impl RigidBody {
                 // the tyre works with at most its rated load: the spike of a wheel landing on
                 // its bump stop is not grip, and fed into the side force it spun a bus round
                 // on a verge
-                let grip = tyre_f.min(w.max_force);
+                let grip = tyre_normal_force.min(w.max_force);
                 contacts.push(Contact {
                     r: r_world,
                     fwd,
                     right,
-                    base: f_world + up * n + step,
+                    base: f_world + up * strut_force + step,
                     drive: if w.driven {
                         drive_torque / r / driven
                     } else {
@@ -689,7 +695,7 @@ impl RigidBody {
                                 realism::rolling_scale(
                                     w.surface_now,
                                     v_long,
-                                    tyre_f / w.rest_load.max(1.0),
+                                    tyre_normal_force / w.rest_load.max(1.0),
                                 )
                             } else {
                                 1.0

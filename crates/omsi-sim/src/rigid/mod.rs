@@ -142,17 +142,17 @@ pub trait Ground: Send + Sync {
         Box::new(move |x, y, top| self.probe(x, y, top))
     }
 
-    /// The nearest steep face (a kerb's face, a platform's edge) the segment from `a` to `b`
+    /// The nearest steep face (a kerb's face, a platform's edge) the segment from `segment_start` to `segment_end`
     /// (world) passes through: how far along it (0..1) and the face's normal, turned towards
-    /// `a`. None where the ground knows no such faces.
-    fn side_face(&self, _a: DVec3, _b: DVec3) -> Option<(f64, Vec3)> {
+    /// `segment_start`. None where the ground knows no such faces.
+    fn side_face(&self, _segment_start: DVec3, _segment_end: DVec3) -> Option<(f64, Vec3)> {
         None
     }
 
     /// The normal of the face at world (x, y) whose height there is `z` (the face itself, not
     /// a texture's relief over it). None where the ground does not know its faces; OMSI 2's
     /// model then reads the normal off the heights round the point.
-    fn face_normal(&self, _x: f64, _y: f64, _z: f64) -> Option<Vec3> {
+    fn face_normal(&self, _world_x: f64, _world_y: f64, _face_height: f64) -> Option<Vec3> {
         None
     }
 }

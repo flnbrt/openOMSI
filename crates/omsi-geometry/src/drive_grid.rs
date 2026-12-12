@@ -443,48 +443,69 @@ impl DriveGrid {
         (self.steep_start, self.steep_items, self.steep) = (steep_start, steep_items, steep);
     }
 
-    /// The nearest steep face (see `steep`) the segment from `a` to `b` (tile-local) passes
-    /// through: how far along it (0..1) and the face's normal, turned towards `a`.
-    pub fn side_face(&self, a: Vec3, b: Vec3) -> Option<(f32, Vec3)> {
+    /// The nearest steep face (see `steep`) the segment from `segment_start` to `segment_end` (tile-local) passes
+    /// through: how far along it (0..1) and the face's normal, turned towards `segment_start`.
+    pub fn side_face(&self, segment_start: Vec3, segment_end: Vec3) -> Option<(f32, Vec3)> {
         if self.steep_start.is_empty() {
             return None;
         }
-        let n = self.cells;
-        let c = |v: f32| ((v / self.cell).floor().max(0.0) as usize).min(n - 1);
-        let (x0, x1) = (c(a.x.min(b.x)), c(a.x.max(b.x)));
-        let (y0, y1) = (c(a.y.min(b.y)), c(a.y.max(b.y)));
-        let d = b - a;
-        let mut best: Option<(f32, Vec3)> = None;
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let k = y * n + x;
-                for &i in &self.steep_items
-                    [self.steep_start[k] as usize..self.steep_start[k + 1] as usize]
+        let cells_per_axis = self.cells;
+        let cell_index = |coordinate: f32| {
+            ((coordinate / self.cell).floor().max(0.0) as usize).min(cells_per_axis - 1)
+        };
+        let (min_cell_x, max_cell_x) = (
+            cell_index(segment_start.x.min(segment_end.x)),
+            cell_index(segment_start.x.max(segment_end.x)),
+        );
+        let (min_cell_y, max_cell_y) = (
+            cell_index(segment_start.y.min(segment_end.y)),
+            cell_index(segment_start.y.max(segment_end.y)),
+        );
+        let segment_direction = segment_end - segment_start;
+        let mut nearest_hit: Option<(f32, Vec3)> = None;
+        for cell_y in min_cell_y..=max_cell_y {
+            for cell_x in min_cell_x..=max_cell_x {
+                let cell_offset = cell_y * cells_per_axis + cell_x;
+                for &triangle_index in &self.steep_items[self.steep_start[cell_offset] as usize
+                    ..self.steep_start[cell_offset + 1] as usize]
                 {
-                    let [p0, p1, p2] = self.steep[i as usize];
+                    let [vertex0, vertex1, vertex2] = self.steep[triangle_index as usize];
                     // (Möller-Trumbore)
-                    let (e1, e2) = (p1 - p0, p2 - p0);
-                    let q = d.cross(e2);
-                    let det = e1.dot(q);
-                    if det.abs() < 1e-9 {
+                    let (edge1, edge2) = (vertex1 - vertex0, vertex2 - vertex0);
+                    let direction_cross_edge2 = segment_direction.cross(edge2);
+                    let determinant = edge1.dot(direction_cross_edge2);
+                    if determinant.abs() < 1e-9 {
                         continue;
                     }
-                    let s = a - p0;
-                    let u = s.dot(q) / det;
-                    let r = s.cross(e1);
-                    let v = d.dot(r) / det;
-                    let t = e2.dot(r) / det;
-                    if u < 0.0 || v < 0.0 || u + v > 1.0 || !(0.0..=1.0).contains(&t) {
+                    let origin_offset = segment_start - vertex0;
+                    let barycentric_u = origin_offset.dot(direction_cross_edge2) / determinant;
+                    let origin_cross_edge1 = origin_offset.cross(edge1);
+                    let barycentric_v = segment_direction.dot(origin_cross_edge1) / determinant;
+                    let hit_fraction = edge2.dot(origin_cross_edge1) / determinant;
+                    if barycentric_u < 0.0
+                        || barycentric_v < 0.0
+                        || barycentric_u + barycentric_v > 1.0
+                        || !(0.0..=1.0).contains(&hit_fraction)
+                    {
                         continue;
                     }
-                    if best.is_none_or(|(bt, _)| t < bt) {
-                        let nrm = e1.cross(e2).normalize();
-                        best = Some((t, if nrm.dot(d) > 0.0 { -nrm } else { nrm }));
+                    if nearest_hit
+                        .is_none_or(|(nearest_fraction, _)| hit_fraction < nearest_fraction)
+                    {
+                        let face_normal = edge1.cross(edge2).normalize();
+                        nearest_hit = Some((
+                            hit_fraction,
+                            if face_normal.dot(segment_direction) > 0.0 {
+                                -face_normal
+                            } else {
+                                face_normal
+                            },
+                        ));
                     }
                 }
             }
         }
-        best
+        nearest_hit
     }
 
     /// The faces over tile-local (x, y): the highest one not above `z_top` and the lowest one
@@ -612,56 +633,65 @@ impl DriveGrid {
     }
 }
 
-/// Triangles bucketed on `n`² cells of `cell` metres over a tile of `tile` (those wholly off
+/// Triangles bucketed on `cells_per_axis`² cells of `cell_size` metres over a tile of `tile_size` (those wholly off
 /// it left out): per cell the range of the returned items, the items, the triangles kept.
 fn bucket(
-    tris: Vec<[Vec3; 3]>,
-    n: usize,
-    cell: f32,
-    tile: f32,
+    triangles: Vec<[Vec3; 3]>,
+    cells_per_axis: usize,
+    cell_size: f32,
+    tile_size: f32,
 ) -> (Vec<u32>, Vec<u32>, Vec<[Vec3; 3]>) {
-    let c = |v: f32| ((v / cell).floor().max(0.0) as usize).min(n - 1);
-    let mut ranges = Vec::with_capacity(tris.len());
-    let mut keep = Vec::with_capacity(tris.len());
-    for t in tris {
-        let (lo_x, hi_x) = (
-            t[0].x.min(t[1].x).min(t[2].x),
-            t[0].x.max(t[1].x).max(t[2].x),
+    let cell_index = |coordinate: f32| {
+        ((coordinate / cell_size).floor().max(0.0) as usize).min(cells_per_axis - 1)
+    };
+    let mut cell_ranges = Vec::with_capacity(triangles.len());
+    let mut kept_triangles = Vec::with_capacity(triangles.len());
+    for triangle in triangles {
+        let (min_x, max_x) = (
+            triangle[0].x.min(triangle[1].x).min(triangle[2].x),
+            triangle[0].x.max(triangle[1].x).max(triangle[2].x),
         );
-        let (lo_y, hi_y) = (
-            t[0].y.min(t[1].y).min(t[2].y),
-            t[0].y.max(t[1].y).max(t[2].y),
+        let (min_y, max_y) = (
+            triangle[0].y.min(triangle[1].y).min(triangle[2].y),
+            triangle[0].y.max(triangle[1].y).max(triangle[2].y),
         );
-        if hi_x < 0.0 || hi_y < 0.0 || lo_x > tile || lo_y > tile {
+        if max_x < 0.0 || max_y < 0.0 || min_x > tile_size || min_y > tile_size {
             continue;
         }
-        ranges.push((c(lo_x), c(hi_x), c(lo_y), c(hi_y)));
-        keep.push(t);
+        cell_ranges.push((
+            cell_index(min_x),
+            cell_index(max_x),
+            cell_index(min_y),
+            cell_index(max_y),
+        ));
+        kept_triangles.push(triangle);
     }
-    let mut start = vec![0u32; n * n + 1];
-    for &(x0, x1, y0, y1) in &ranges {
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                start[y * n + x + 1] += 1;
+    let mut cell_starts = vec![0u32; cells_per_axis * cells_per_axis + 1];
+    for &(min_cell_x, max_cell_x, min_cell_y, max_cell_y) in &cell_ranges {
+        for cell_y in min_cell_y..=max_cell_y {
+            for cell_x in min_cell_x..=max_cell_x {
+                cell_starts[cell_y * cells_per_axis + cell_x + 1] += 1;
             }
         }
     }
-    for k in 0..n * n {
-        start[k + 1] += start[k];
+    for cell_offset in 0..n * cells_per_axis {
+        cell_starts[cell_offset + 1] += cell_starts[cell_offset];
     }
-    let mut fill = start.clone();
-    let mut items = vec![0u32; start[n * n] as usize];
-    for (i, &(x0, x1, y0, y1)) in ranges.iter().enumerate() {
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let k = y * n + x;
-                items[fill[k] as usize] = i as u32;
-                fill[k] += 1;
+    let mut write_offsets = cell_starts.clone();
+    let mut triangle_indices = vec![0u32; cell_starts[cells_per_axis * cells_per_axis] as usize];
+    for (triangle_index, &(min_cell_x, max_cell_x, min_cell_y, max_cell_y)) in
+        cell_ranges.iter().enumerate()
+    {
+        for cell_y in min_cell_y..=max_cell_y {
+            for cell_x in min_cell_x..=max_cell_x {
+                let cell_offset = cell_y * cells_per_axis + cell_x;
+                triangle_indices[write_offsets[cell_offset] as usize] = triangle_index as u32;
+                write_offsets[cell_offset] += 1;
             }
         }
     }
-    keep.shrink_to_fit();
-    (start, items, keep)
+    kept_triangles.shrink_to_fit();
+    (cell_starts, triangle_indices, kept_triangles)
 }
 
 #[cfg(test)]
@@ -673,36 +703,40 @@ mod side_face_tests {
     /// segment's start from either side; a segment along it, or above it, finds nothing.
     #[test]
     fn a_steep_face_is_found_by_a_segment_through_it() {
-        let mut g = DriveGrid::default();
-        let (a, b, c, d) = (
+        let mut grid = DriveGrid::default();
+        let (bottom_start, bottom_end, top_end, top_start) = (
             Vec3::new(5.0, 0.0, 0.0),
             Vec3::new(5.0, 10.0, 0.0),
             Vec3::new(5.0, 10.0, 0.15),
             Vec3::new(5.0, 0.0, 0.15),
         );
-        assert!(!g.push_kind([a, b, c], false) && !g.push_kind([a, c, d], false));
-        g.build(300.0);
         assert!(
-            g.probe(5.0, 5.0, 1.0).below.is_none(),
+            !grid.push_kind([bottom_start, bottom_end, top_end], false)
+                && !grid.push_kind([bottom_start, top_end, top_start], false)
+        );
+        grid.build(300.0);
+        assert!(
+            grid.probe(5.0, 5.0, 1.0).below.is_none(),
             "the face is no ground"
         );
-        let (t, n) = g
+        let (hit_fraction, face_normal) = grid
             .side_face(Vec3::new(4.8, 5.0, 0.05), Vec3::new(5.2, 5.0, 0.05))
             .unwrap();
         assert!(
-            (t - 0.5).abs() < 1e-5 && (n - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-5,
-            "{t} {n:?}"
+            (hit_fraction - 0.5).abs() < 1e-5
+                && (face_normal - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-5,
+            "{hit_fraction} {face_normal:?}"
         );
-        let (_, n) = g
+        let (_, face_normal) = grid
             .side_face(Vec3::new(5.2, 5.0, 0.05), Vec3::new(4.8, 5.0, 0.05))
             .unwrap();
-        assert!((n - Vec3::X).length() < 1e-5, "{n:?}");
+        assert!((face_normal - Vec3::X).length() < 1e-5, "{face_normal:?}");
         assert!(
-            g.side_face(Vec3::new(4.8, 5.0, 0.2), Vec3::new(5.2, 5.0, 0.2))
+            grid.side_face(Vec3::new(4.8, 5.0, 0.2), Vec3::new(5.2, 5.0, 0.2))
                 .is_none()
         );
         assert!(
-            g.side_face(Vec3::new(4.9, 2.0, 0.05), Vec3::new(4.9, 8.0, 0.05))
+            grid.side_face(Vec3::new(4.9, 2.0, 0.05), Vec3::new(4.9, 8.0, 0.05))
                 .is_none()
         );
     }

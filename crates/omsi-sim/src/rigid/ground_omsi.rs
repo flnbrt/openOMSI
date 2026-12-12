@@ -25,39 +25,54 @@ use super::*;
 /// read from both sides would be a slope as steep as the step over two centimetres).
 pub(super) fn face_normal(
     probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
-    x: f64,
-    y: f64,
-    z: f64,
-    top: f64,
+    world_x: f64,
+    world_y: f64,
+    face_height: f64,
+    probe_ceiling: f64,
 ) -> Vec3 {
-    const D: f64 = 0.02;
-    let at = |dx: f64, dy: f64| probe(x + dx, y + dy, top).below;
-    let grade = |a: Option<f64>, b: Option<f64>| match (a, b) {
-        (Some(a), Some(b)) if (a - z).abs() <= (b - z).abs() => (a - z) / D,
-        (_, Some(b)) => (z - b) / D,
-        (Some(a), None) => (a - z) / D,
+    const SAMPLE_OFFSET: f64 = 0.02;
+    let sample_height = |offset_x: f64, offset_y: f64| {
+        probe(world_x + offset_x, world_y + offset_y, probe_ceiling).below
+    };
+    let grade = |positive_height: Option<f64>, negative_height: Option<f64>| match (
+        positive_height,
+        negative_height,
+    ) {
+        (Some(positive_height), Some(negative_height))
+            if (positive_height - face_height).abs() <= (negative_height - face_height).abs() =>
+        {
+            (positive_height - face_height) / SAMPLE_OFFSET
+        }
+        (_, Some(negative_height)) => (face_height - negative_height) / SAMPLE_OFFSET,
+        (Some(positive_height), None) => (positive_height - face_height) / SAMPLE_OFFSET,
         (None, None) => 0.0,
     };
-    let gx = grade(at(D, 0.0), at(-D, 0.0));
-    let gy = grade(at(0.0, D), at(0.0, -D));
-    Vec3::new(-gx as f32, -gy as f32, 1.0).normalize()
+    let grade_x = grade(
+        sample_height(SAMPLE_OFFSET, 0.0),
+        sample_height(-SAMPLE_OFFSET, 0.0),
+    );
+    let grade_y = grade(
+        sample_height(0.0, SAMPLE_OFFSET),
+        sample_height(0.0, -SAMPLE_OFFSET),
+    );
+    Vec3::new(-grade_x as f32, -grade_y as f32, 1.0).normalize()
 }
 
 /// Omsi.exe's strut for one wheel (see `RigidBody::step_slice`): returns the tyre's force,
 /// its static part and the strut's force.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn omsi_strut(
-    w: &mut RigidWheel,
-    r: f32,
-    hub0: DVec3,
-    position: DVec3,
-    cog: Vec3,
-    body_cog: Vec3,
-    rot: Quat,
-    up: Vec3,
-    velocity: Vec3,
-    omega_world: Vec3,
-    h: f32,
+    wheel: &mut RigidWheel,
+    tyre_radius: f32,
+    rest_hub_world: DVec3,
+    body_position: DVec3,
+    center_of_gravity: Vec3,
+    body_center_of_gravity: Vec3,
+    body_rotation: Quat,
+    body_up: Vec3,
+    body_velocity: Vec3,
+    angular_velocity_world: Vec3,
+    substep_dt: f32,
     probe: &dyn Fn(f64, f64, f64) -> GroundProbe,
     omsi_ground: Option<Option<&dyn Ground>>,
 ) -> (f32, f32, f32, Vec3) {
@@ -72,7 +87,7 @@ pub(super) fn omsi_strut(
     // no tyre and no bump stop between the road and the body. (Those, with a
     // tyre envelope smoothing the road, had the bus float over what it drove
     // on: "like a boat on the sea".)
-    let k = w.spring * w.spring_factor.max(0.0);
+    let spring_stiffness = wheel.spring * wheel.spring_factor.max(0.0);
     // (the realistic model: no higher than `CLIMB` radii over the hub, where the tyre's
     // envelope meets what is higher as a face; nothing under it, Omsi.exe's ground query
     // looks from 3 m over the model origin's plane, 0x7a0985 - a wheel that sank through a
@@ -84,74 +99,107 @@ pub(super) fn omsi_strut(
     // measured straight up. Measured from the hub less the `.bus` file's tyre
     // radius instead, a mod whose tyre mesh is larger than that radius stood
     // with its wheels drawn sunk a few centimetres into the road.
-    let plane0 = position
-        + rot
-            .mul_vec3(Vec3::new(w.attach.x, w.attach.y, 0.0) - cog)
+    let wheel_origin_world = body_position
+        + body_rotation
+            .mul_vec3(Vec3::new(wheel.attach.x, wheel.attach.y, 0.0) - center_of_gravity)
             .as_dvec3();
-    let reach = plane0.z + 3.0;
-    let top = if omsi_ground.is_some() {
-        reach
+    let fallback_probe_ceiling = wheel_origin_world.z + 3.0;
+    let probe_ceiling = if omsi_ground.is_some() {
+        fallback_probe_ceiling
     } else {
-        hub0.z + (CLIMB * r) as f64
+        rest_hub_world.z + (CLIMB * tyre_radius) as f64
     };
-    let under = probe(plane0.x, plane0.y, top)
+    let ground_height = probe(wheel_origin_world.x, wheel_origin_world.y, probe_ceiling)
         .below
-        .or_else(|| probe(plane0.x, plane0.y, reach).below);
+        .or_else(|| {
+            probe(
+                wheel_origin_world.x,
+                wheel_origin_world.y,
+                fallback_probe_ceiling,
+            )
+            .below
+        });
     // (and the face's normal, which splits the spring's force: see `face_normal`)
-    let normal = match (under, omsi_ground) {
-        (Some(g), Some(ground)) => ground
-            .and_then(|ground| ground.face_normal(plane0.x, plane0.y, g))
-            .unwrap_or_else(|| face_normal(probe, plane0.x, plane0.y, g, top)),
+    let ground_normal = match (ground_height, omsi_ground) {
+        (Some(surface_height), Some(ground)) => ground
+            .and_then(|ground| {
+                ground.face_normal(wheel_origin_world.x, wheel_origin_world.y, surface_height)
+            })
+            .unwrap_or_else(|| {
+                face_normal(
+                    probe,
+                    wheel_origin_world.x,
+                    wheel_origin_world.y,
+                    surface_height,
+                    probe_ceiling,
+                )
+            }),
         _ => Vec3::Z,
     };
     // (the road's own unevenness lifts the ground under the tyre; the ground itself stays
     // what it is for everything that asks where it lies)
-    let t = under.map(|g| (g - plane0.z) as f32 + w.rough);
-    if let Some(g) = under {
-        w.ground_z = g;
-        w.ground_seen = true;
+    let ground_compression = ground_height
+        .map(|surface_height| (surface_height - wheel_origin_world.z) as f32 + wheel.rough);
+    if let Some(surface_height) = ground_height {
+        wheel.ground_z = surface_height;
+        wheel.ground_seen = true;
     }
-    let r_out = rot.mul_vec3(w.attach - body_cog + Vec3::new(w.lever, 0.0, 0.0));
-    let v_up = (velocity + omega_world.cross(r_out)).dot(up);
-    let mut n = 0.0f32;
-    if let Some(t) = t {
-        // (a coil strut is this and nothing else: `Strut::spring` is `k * t` for it)
-        if w.strut.kind == omsi_vehicle::vehicle::SuspensionKind::Air && k > 1.0 {
-            w.strut
-                .level(k, t, w.rest_load / k, h, w.rest_load.max(1.0));
+    let strut_offset_world = body_rotation
+        .mul_vec3(wheel.attach - body_center_of_gravity + Vec3::new(wheel.lever, 0.0, 0.0));
+    let strut_upward_speed =
+        (body_velocity + angular_velocity_world.cross(strut_offset_world)).dot(body_up);
+    let mut strut_force = 0.0f32;
+    if let Some(ground_compression) = ground_compression {
+        // (a coil strut is this and nothing else: `Strut::spring` is
+        // `spring_stiffness * ground_compression` for it)
+        if wheel.strut.kind == omsi_vehicle::vehicle::SuspensionKind::Air && spring_stiffness > 1.0
+        {
+            wheel.strut.level(
+                spring_stiffness,
+                ground_compression,
+                wheel.rest_load / spring_stiffness,
+                substep_dt,
+                wheel.rest_load.max(1.0),
+            );
         }
-        let spring = w.strut.spring(k, t);
+        let spring = wheel.strut.spring(spring_stiffness, ground_compression);
         if spring >= 0.0 {
-            n = (spring - w.strut.damping(w.damper, v_up)).min(w.max_force);
+            strut_force = (spring - wheel.strut.damping(wheel.damper, strut_upward_speed))
+                .min(wheel.max_force);
         }
     }
-    let travel = t.unwrap_or(-DROOP);
-    let full = if k > 1.0 { w.max_force / k } else { BUMP };
-    w.compression_rate = if w.touch.is_some() {
-        (travel.clamp(-DROOP, full) - w.compression) / h
+    let travel = ground_compression.unwrap_or(-DROOP);
+    let max_compression = if spring_stiffness > 1.0 {
+        wheel.max_force / spring_stiffness
+    } else {
+        BUMP
+    };
+    wheel.compression_rate = if wheel.touch.is_some() {
+        (travel.clamp(-DROOP, max_compression) - wheel.compression) / substep_dt
     } else {
         0.0
     };
-    w.compression = travel.clamp(-DROOP, full);
-    w.touch = t;
-    let on = t.is_some_and(|t| k * t >= 0.0);
-    w.on_ground = on;
-    w.load = n.max(0.0);
+    wheel.compression = travel.clamp(-DROOP, max_compression);
+    wheel.touch = ground_compression;
+    let on_ground = ground_compression
+        .is_some_and(|ground_compression| spring_stiffness * ground_compression >= 0.0);
+    wheel.on_ground = on_ground;
+    wheel.load = strut_force.max(0.0);
     (
-        if on { n.max(0.0) } else { 0.0 },
-        if on { n.max(0.0) } else { 0.0 },
-        n,
-        normal,
+        if on_ground { strut_force.max(0.0) } else { 0.0 },
+        if on_ground { strut_force.max(0.0) } else { 0.0 },
+        strut_force,
+        ground_normal,
     )
 }
 
-/// Omsi.exe's split of a wheel's spring force `tyre_static` by the normal of the face it
-/// stands on (0x7e4c9e - 0x7e4d5b): the part not along the body's `up` axis, added at the
+/// Omsi.exe's split of a wheel's spring force `static_tyre_force` by the normal of the face it
+/// stands on (0x7e4c9e - 0x7e4d5b): the part not along the body's `body_up` axis, added at the
 /// centre of gravity with no moment (0x7e2b5e - 0x7e2b9b); none where the face does not face up.
-pub(super) fn omsi_split(face: Vec3, up: Vec3, tyre_static: f32) -> Vec3 {
-    let along_up = face.dot(up);
-    if along_up > 0.0 {
-        (face - up * along_up) * (tyre_static / along_up)
+pub(super) fn omsi_split(face_normal: Vec3, body_up: Vec3, static_tyre_force: f32) -> Vec3 {
+    let normal_along_up = face_normal.dot(body_up);
+    if normal_along_up > 0.0 {
+        (face_normal - body_up * normal_along_up) * (static_tyre_force / normal_along_up)
     } else {
         Vec3::ZERO
     }
@@ -169,37 +217,64 @@ impl RigidBody {
     /// round (twice it, 0x7e29c2 - 0x7e29e0, the impulse at 0x7b02d4). Ray 0x7aeb68 turns the
     /// face's normal towards the wheel (0x7aec0a - 0x7aec27), so driving straight only a face
     /// to the right of a wheel passes the test - a stop's kerb.
-    pub(super) fn side_rays(&mut self, faces: &dyn Fn(DVec3, DVec3) -> Option<(f64, Vec3)>) {
-        let rot = self.orientation;
-        let inv = rot.inverse();
-        for i in 0..self.wheels.len() {
-            let w = &self.wheels[i];
-            let side = w.attach.x.signum();
-            let width = 2.0 * w.lever.abs();
-            if w.attach.x == 0.0 || width <= 0.0 {
+    pub(super) fn side_rays(
+        &mut self,
+        query_side_face: &dyn Fn(DVec3, DVec3) -> Option<(f64, Vec3)>,
+    ) {
+        let body_rotation = self.orientation;
+        let inverse_rotation = body_rotation.inverse();
+        for wheel_index in 0..self.wheels.len() {
+            let wheel = &self.wheels[wheel_index];
+            let side_sign = wheel.attach.x.signum();
+            let tyre_width = 2.0 * wheel.lever.abs();
+            if wheel.attach.x == 0.0 || tyre_width <= 0.0 {
                 continue;
             }
             // (the tyre's inner face: `attach` lies between `achse_minwidth` / 2 and
             // `achse_maxwidth` / 2, `lever` out to the latter)
-            let inner = w.attach.x - w.lever;
-            let origin = Vec3::new(inner, w.attach.y, 0.05 + w.compression.max(0.0));
-            let a = self.position + rot.mul_vec3(origin - self.cog).as_dvec3();
-            let b = a + rot.mul_vec3(Vec3::X * side * width).as_dvec3();
-            let Some((_, n)) = faces(a, b) else { continue };
-            let outer = w.attach.x.abs() + w.lever.abs();
-            let r = rot.mul_vec3(Vec3::new(outer, w.attach.y, 0.0) - self.cog);
-            let v = self.velocity + rot.mul_vec3(self.omega).cross(r);
-            let closing = -v.dot(n);
-            let u = if self.kappa == 0.0 {
+            let inner_face_x = wheel.attach.x - wheel.lever;
+            let ray_origin_body = Vec3::new(
+                inner_face_x,
+                wheel.attach.y,
+                0.05 + wheel.compression.max(0.0),
+            );
+            let ray_start = self.position
+                + body_rotation
+                    .mul_vec3(ray_origin_body - self.cog)
+                    .as_dvec3();
+            let ray_end = ray_start
+                + body_rotation
+                    .mul_vec3(Vec3::X * side_sign * tyre_width)
+                    .as_dvec3();
+            let Some((_, face_normal)) = query_side_face(ray_start, ray_end) else {
+                continue;
+            };
+            let impulse_point_x = wheel.attach.x.abs() + wheel.lever.abs();
+            let impulse_offset_world =
+                body_rotation.mul_vec3(Vec3::new(impulse_point_x, wheel.attach.y, 0.0) - self.cog);
+            let contact_velocity = self.velocity
+                + body_rotation
+                    .mul_vec3(self.omega)
+                    .cross(impulse_offset_world);
+            let closing_speed = -contact_velocity.dot(face_normal);
+            let wheel_side_direction = if self.kappa == 0.0 {
                 -Vec3::X
             } else {
-                Vec3::new(-1.0 / self.kappa, w.attach.y - self.rot_pnt_long, 0.0).normalize()
+                Vec3::new(-1.0 / self.kappa, wheel.attach.y - self.rot_pnt_long, 0.0).normalize()
             };
-            let angle = inv.mul_vec3(n).dot(u).clamp(-1.0, 1.0).acos();
+            let contact_angle = inverse_rotation
+                .mul_vec3(face_normal)
+                .dot(wheel_side_direction)
+                .clamp(-1.0, 1.0)
+                .acos();
             // (not while the body stands, held as a whole: Omsi.exe's state 2, 0x7e29b9)
-            if closing > 0.0 && angle < 0.26 * (-v.length() / 5.0).exp() && !self.stood {
-                let j = 2.0 * closing / self.inv_mass_at(r, n);
-                self.apply_impulse(r, n * j);
+            if closing_speed > 0.0
+                && contact_angle < 0.26 * (-contact_velocity.length() / 5.0).exp()
+                && !self.stood
+            {
+                let impulse_magnitude =
+                    2.0 * closing_speed / self.inv_mass_at(impulse_offset_world, face_normal);
+                self.apply_impulse(impulse_offset_world, face_normal * impulse_magnitude);
                 // (and the tyres slide until they hold again, 0x7e29e7: the bounce's
                 // sideways kick is not taken straight back by the holding state)
                 self.holding = false;

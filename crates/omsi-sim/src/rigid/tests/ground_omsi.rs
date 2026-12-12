@@ -2,18 +2,18 @@ use super::walls::climb_in;
 use super::*;
 use crate::rigid::ground_omsi::face_normal;
 
-fn plane(a: f64, b: f64) -> impl Fn(f64, f64, f64) -> GroundProbe {
-    move |x, y, top| {
-        let z = a * x + b * y;
-        if z <= top {
+fn plane(slope_x: f64, slope_y: f64) -> impl Fn(f64, f64, f64) -> GroundProbe {
+    move |world_x, world_y, probe_ceiling| {
+        let ground_height = slope_x * world_x + slope_y * world_y;
+        if ground_height <= probe_ceiling {
             GroundProbe {
-                below: Some(z),
+                below: Some(ground_height),
                 above: None,
             }
         } else {
             GroundProbe {
                 below: None,
-                above: Some(z),
+                above: Some(ground_height),
             }
         }
     }
@@ -23,15 +23,21 @@ fn plane(a: f64, b: f64) -> impl Fn(f64, f64, f64) -> GroundProbe {
 /// the normal is read on the side that lies at the face's own height.
 #[test]
 fn the_face_normal_is_the_faces_own() {
-    let g = plane(0.1, -0.2);
-    let n = face_normal(&g, 3.0, 4.0, 0.1 * 3.0 - 0.2 * 4.0, 10.0);
-    let want = Vec3::new(-0.1, 0.2, 1.0).normalize();
-    assert!((n - want).length() < 1e-5, "{n:?} against {want:?}");
+    let ground = plane(0.1, -0.2);
+    let normal = face_normal(&ground, 3.0, 4.0, 0.1 * 3.0 - 0.2 * 4.0, 10.0);
+    let expected_normal = Vec3::new(-0.1, 0.2, 1.0).normalize();
+    assert!(
+        (normal - expected_normal).length() < 1e-5,
+        "{normal:?} against {expected_normal:?}"
+    );
     // a 15 cm step 1 cm ahead of the point, and 1 cm behind it
-    for (at, z) in [(0.01, 0.0), (-0.01, 0.15)] {
-        let step = road(at, 0.15);
-        let n = face_normal(&step, 0.0, 0.0, z, 10.0);
-        assert!((n - Vec3::Z).length() < 1e-6, "step at {at}: {n:?}");
+    for (step_position, face_height) in [(0.01, 0.0), (-0.01, 0.15)] {
+        let step = road(step_position, 0.15);
+        let normal = face_normal(&step, 0.0, 0.0, face_height, 10.0);
+        assert!(
+            (normal - Vec3::Z).length() < 1e-6,
+            "step at {step_position}: {normal:?}"
+        );
     }
 }
 
@@ -41,38 +47,48 @@ fn the_face_normal_is_the_faces_own() {
 #[test]
 fn the_spring_is_split_by_the_faces_normal() {
     // the front axle on a 30 % face rising ahead, the rear on the flat
-    let g = |_x: f64, y: f64, top: f64| {
-        let z = if y > 2.0 { 0.3 * (y - 2.0) } else { 0.0 };
-        if z <= top {
+    let ground = |_world_x: f64, world_y: f64, probe_ceiling: f64| {
+        let ground_height = if world_y > 2.0 {
+            0.3 * (world_y - 2.0)
+        } else {
+            0.0
+        };
+        if ground_height <= probe_ceiling {
             GroundProbe {
-                below: Some(z),
+                below: Some(ground_height),
                 above: None,
             }
         } else {
             GroundProbe {
                 below: None,
-                above: Some(z),
+                above: Some(ground_height),
             }
         }
     };
-    let mut rb = RigidBody::from_definition(&bus(), &[]);
-    rb.place(DVec3::new(0.0, 0.0, 0.3), 0.0);
-    run(&mut rb, 2.0, 0.0, 30_000.0, &g);
-    rb.step(1.0 / 60.0, 0.0, &[30_000.0; 4], 0.0, &g);
-    let (up, fwd) = (
-        rb.orientation.mul_vec3(Vec3::Z),
-        rb.orientation.mul_vec3(Vec3::Y),
+    let mut body = RigidBody::from_definition(&bus(), &[]);
+    body.place(DVec3::new(0.0, 0.0, 0.3), 0.0);
+    run(&mut body, 2.0, 0.0, 30_000.0, &ground);
+    body.step(1.0 / 60.0, 0.0, &[30_000.0; 4], 0.0, &ground);
+    let (body_up, forward_axis) = (
+        body.orientation.mul_vec3(Vec3::Z),
+        body.orientation.mul_vec3(Vec3::Y),
     );
     let face = Vec3::new(0.0, -0.3, 1.0).normalize();
-    for w in &rb.wheels {
-        let fwd_h = Vec3::new(fwd.x, fwd.y, 0.0).normalize();
-        let n = if w.attach.y > rb.cog.y { face } else { Vec3::Z };
-        let want = w.load * (n - up * n.dot(up)).dot(fwd_h) / n.dot(up);
+    for wheel in &body.wheels {
+        let horizontal_forward = Vec3::new(forward_axis.x, forward_axis.y, 0.0).normalize();
+        let normal = if wheel.attach.y > body.cog.y {
+            face
+        } else {
+            Vec3::Z
+        };
+        let expected_force = wheel.load
+            * (normal - body_up * normal.dot(body_up)).dot(horizontal_forward)
+            / normal.dot(body_up);
         assert!(
-            (w.step_force - want).abs() < 0.02 * w.load,
-            "wheel at {:?}: pushed {} N along, want {want}",
-            w.attach,
-            w.step_force
+            (wheel.step_force - expected_force).abs() < 0.02 * wheel.load,
+            "wheel at {:?}: pushed {} N along, want {expected_force}",
+            wheel.attach,
+            wheel.step_force
         );
     }
 }
@@ -84,47 +100,62 @@ fn the_spring_is_split_by_the_faces_normal() {
 /// collisions with solid objects stop a wheel.
 #[test]
 fn omsi_model_stands_on_what_lies_under_the_wheel() {
-    let (rb, front) = climb_in(false, &road(6.0, 0.15), 1400.0, 15.0);
+    let (body, front_axle_position) = climb_in(false, &road(6.0, 0.15), 1400.0, 15.0);
     assert!(
-        front > 7.0,
-        "idle creep stopped at the kerb: front axle at {front}"
+        front_axle_position > 7.0,
+        "idle creep stopped at the kerb: front axle at {front_axle_position}"
     );
     assert!(
-        rb.wheels.iter().any(|w| (w.ground_z - 0.15).abs() < 1e-3),
+        body.wheels
+            .iter()
+            .any(|wheel| (wheel.ground_z - 0.15).abs() < 1e-3),
         "no wheel on the kerb"
     );
     // the 60 cm face: the front springs at their cap while the front axle alone is up on it
     let face = road(6.0, 0.6);
-    let mut rb = RigidBody::from_definition(&bus(), &[]);
-    rb.place(DVec3::ZERO, 0.0);
-    run(&mut rb, 1.0, 0.0, 5000.0, &face);
+    let mut body = RigidBody::from_definition(&bus(), &[]);
+    body.place(DVec3::ZERO, 0.0);
+    run(&mut body, 1.0, 0.0, 5000.0, &face);
     let mut capped = false;
     for _ in 0..12 * 60 {
-        rb.step(1.0 / 60.0, 6000.0, &[0.0; 4], 0.0, &face);
-        let front: Vec<_> = rb.wheels.iter().filter(|w| w.attach.y > rb.cog.y).collect();
-        let rear_down = rb
+        body.step(1.0 / 60.0, 6000.0, &[0.0; 4], 0.0, &face);
+        let front_wheels: Vec<_> = body
             .wheels
             .iter()
-            .any(|w| w.attach.y < rb.cog.y && w.ground_z < 0.3);
-        if rear_down && front.iter().all(|w| (w.ground_z - 0.6).abs() < 1e-3) {
-            capped |= front.iter().all(|w| w.load >= w.max_force * 0.999);
+            .filter(|wheel| wheel.attach.y > body.cog.y)
+            .collect();
+        let rear_down = body
+            .wheels
+            .iter()
+            .any(|wheel| wheel.attach.y < body.cog.y && wheel.ground_z < 0.3);
+        if rear_down
+            && front_wheels
+                .iter()
+                .all(|wheel| (wheel.ground_z - 0.6).abs() < 1e-3)
+        {
+            capped |= front_wheels
+                .iter()
+                .all(|wheel| wheel.load >= wheel.max_force * 0.999);
         }
     }
-    let front = rb.origin().y + 3.238;
+    let front_axle_position = body.origin().y + 3.238;
     assert!(
-        front > 6.5,
-        "front axle at {front}: stopped at a 60 cm face"
+        front_axle_position > 6.5,
+        "front axle at {front_axle_position}: stopped at a 60 cm face"
     );
     assert!(capped, "the front springs never at their cap on the face");
 }
 
-/// A vertical face along y at `x0` (world), facing the ray's start.
-fn face_at(x0: f64) -> impl Fn(DVec3, DVec3) -> Option<(f64, Vec3)> {
-    move |a: DVec3, b: DVec3| {
-        let t = (x0 - a.x) / (b.x - a.x);
-        (0.0..=1.0)
-            .contains(&t)
-            .then(|| (t, Vec3::new(-(b.x - a.x).signum() as f32, 0.0, 0.0)))
+/// A vertical face along y at `face_x` (world), facing the ray's start.
+fn face_at(face_x: f64) -> impl Fn(DVec3, DVec3) -> Option<(f64, Vec3)> {
+    move |segment_start: DVec3, segment_end: DVec3| {
+        let hit_fraction = (face_x - segment_start.x) / (segment_end.x - segment_start.x);
+        (0.0..=1.0).contains(&hit_fraction).then(|| {
+            (
+                hit_fraction,
+                Vec3::new(-(segment_end.x - segment_start.x).signum() as f32, 0.0, 0.0),
+            )
+        })
     }
 }
 
@@ -136,52 +167,58 @@ fn face_at(x0: f64) -> impl Fn(DVec3, DVec3) -> Option<(f64, Vec3)> {
 #[test]
 fn the_side_ray_bounces_a_bus_off_a_face_on_its_right() {
     let flat = road(1e9, 0.0);
-    for (side, bounce) in [(1.0f64, true), (-1.0, false)] {
-        let mut rb = RigidBody::from_definition(&bus(), &[]);
-        rb.place(DVec3::ZERO, 0.0);
-        run(&mut rb, 2.0, 0.0, 0.0, &flat);
+    for (side_sign, should_bounce) in [(1.0f64, true), (-1.0, false)] {
+        let mut body = RigidBody::from_definition(&bus(), &[]);
+        body.place(DVec3::ZERO, 0.0);
+        run(&mut body, 2.0, 0.0, 0.0, &flat);
         // the face across the right (left) tyres' tread
-        let w = rb
+        let wheel = body
             .wheels
             .iter()
-            .find(|w| w.attach.x as f64 * side > 0.0)
+            .find(|wheel| wheel.attach.x as f64 * side_sign > 0.0)
             .unwrap();
-        let x0 = side * (w.attach.x.abs() as f64 + 0.25 * w.lever.abs() as f64);
-        let v = 0.3 * side as f32;
-        rb.velocity.x = v;
-        rb.holding = true;
-        rb.side_rays(&face_at(x0));
+        let face_x = side_sign * (wheel.attach.x.abs() as f64 + 0.25 * wheel.lever.abs() as f64);
+        let sideways_speed = 0.3 * side_sign as f32;
+        body.velocity.x = sideways_speed;
+        body.holding = true;
+        body.side_rays(&face_at(face_x));
         // (the tyres' grip takes a sideways push away within a frame anyway: the ray alone)
-        if bounce {
+        if should_bounce {
             // (the impulse turns the speed round at the tyre's side, the bus as a whole
             // moving away from the face)
             assert!(
-                rb.velocity.x < -0.05,
+                body.velocity.x < -0.05,
                 "not bounced off the right: {}",
-                rb.velocity.x
+                body.velocity.x
             );
             // (a bounce leaves the tyres sliding, 0x7e29e7)
-            assert!(!rb.holding, "still holding after a bounce");
+            assert!(!body.holding, "still holding after a bounce");
         } else {
-            assert_eq!(rb.velocity.x, v, "bounced off the left");
-            assert!(rb.holding, "the holding state changed without a bounce");
+            assert_eq!(body.velocity.x, sideways_speed, "bounced off the left");
+            assert!(body.holding, "the holding state changed without a bounce");
         }
     }
     // faces 12° and 20° off the bus's length, on the right: 0.26 rad × e^(−0.3 / 5) is 14°
-    let mut rb = RigidBody::from_definition(&bus(), &[]);
-    rb.place(DVec3::ZERO, 0.0);
-    run(&mut rb, 2.0, 0.0, 0.0, &flat);
-    rb.velocity.x = 0.3;
-    for (deg, bounce) in [(12.0f32, true), (20.0, false)] {
-        let mut rb = rb.clone();
-        let n = Vec3::new(-deg.to_radians().cos(), deg.to_radians().sin(), 0.0);
-        let skew = |a: DVec3, b: DVec3| (b.x > a.x).then_some((0.5, n));
-        rb.side_rays(&skew);
+    let mut body = RigidBody::from_definition(&bus(), &[]);
+    body.place(DVec3::ZERO, 0.0);
+    run(&mut body, 2.0, 0.0, 0.0, &flat);
+    body.velocity.x = 0.3;
+    for (angle_degrees, should_bounce) in [(12.0f32, true), (20.0, false)] {
+        let mut body = body.clone();
+        let face_normal = Vec3::new(
+            -angle_degrees.to_radians().cos(),
+            angle_degrees.to_radians().sin(),
+            0.0,
+        );
+        let skew = |segment_start: DVec3, segment_end: DVec3| {
+            (segment_end.x > segment_start.x).then_some((0.5, face_normal))
+        };
+        body.side_rays(&skew);
         assert_eq!(
-            rb.velocity.x != 0.3,
-            bounce,
-            "a face {deg}° off: {}",
-            rb.velocity.x
+            body.velocity.x != 0.3,
+            should_bounce,
+            "a face {angle_degrees}° off: {}",
+            body.velocity.x
         );
     }
 }
@@ -191,21 +228,25 @@ fn the_side_ray_bounces_a_bus_off_a_face_on_its_right() {
 #[test]
 fn the_side_ray_bounces_nothing_while_the_body_stands() {
     let flat = road(1e9, 0.0);
-    let mut rb = RigidBody::from_definition(&bus(), &[]);
-    rb.place(DVec3::ZERO, 0.0);
-    run(&mut rb, 2.0, 0.0, 0.0, &flat);
-    let w = rb.wheels.iter().find(|w| w.attach.x > 0.0).unwrap();
-    let x0 = w.attach.x.abs() as f64 + 0.25 * w.lever.abs() as f64;
-    for (stood, bounce) in [(true, false), (false, true)] {
-        let mut rb = rb.clone();
-        rb.velocity.x = 0.3;
-        rb.stood = stood;
-        rb.side_rays(&face_at(x0));
+    let mut body = RigidBody::from_definition(&bus(), &[]);
+    body.place(DVec3::ZERO, 0.0);
+    run(&mut body, 2.0, 0.0, 0.0, &flat);
+    let wheel = body
+        .wheels
+        .iter()
+        .find(|wheel| wheel.attach.x > 0.0)
+        .unwrap();
+    let face_x = wheel.attach.x.abs() as f64 + 0.25 * wheel.lever.abs() as f64;
+    for (stood, should_bounce) in [(true, false), (false, true)] {
+        let mut body = body.clone();
+        body.velocity.x = 0.3;
+        body.stood = stood;
+        body.side_rays(&face_at(face_x));
         assert_eq!(
-            rb.velocity.x != 0.3,
-            bounce,
+            body.velocity.x != 0.3,
+            should_bounce,
             "standing {stood}: {}",
-            rb.velocity.x
+            body.velocity.x
         );
     }
 }
@@ -217,44 +258,54 @@ fn the_side_ray_bounces_nothing_while_the_body_stands() {
 #[test]
 fn a_bounce_acts_at_the_right_hand_side() {
     let flat = road(1e9, 0.0);
-    let mut rb = RigidBody::from_definition(&bus(), &[]);
-    rb.place(DVec3::ZERO, 0.0);
-    run(&mut rb, 2.0, 0.0, 0.0, &flat);
-    rb.steer_axles(-0.2);
-    assert!(rb.kappa < 0.0);
-    rb.velocity.x = -0.3;
-    let left = rb
+    let mut body = RigidBody::from_definition(&bus(), &[]);
+    body.place(DVec3::ZERO, 0.0);
+    run(&mut body, 2.0, 0.0, 0.0, &flat);
+    body.steer_axles(-0.2);
+    assert!(body.kappa < 0.0);
+    body.velocity.x = -0.3;
+    let left_wheel = body
         .wheels
         .iter()
-        .find(|w| w.attach.x < 0.0 && w.attach.y > rb.cog.y)
+        .find(|wheel| wheel.attach.x < 0.0 && wheel.attach.y > body.cog.y)
         .unwrap()
         .clone();
-    let x0 = -(left.attach.x.abs() as f64 + 0.25 * left.lever.abs() as f64);
+    let face_x = -(left_wheel.attach.x.abs() as f64 + 0.25 * left_wheel.lever.abs() as f64);
     // only the front left tyre's ray meets the face
-    let y_front = left.attach.y;
-    let rot = rb.orientation;
-    let (pos, cog) = (rb.position, rb.cog);
-    let faces = move |a: DVec3, b: DVec3| {
-        let at = rot.inverse().mul_vec3((a - pos).as_vec3()) + cog;
-        if (at.y - y_front).abs() > 0.01 || b.x >= a.x {
+    let front_axle_y = left_wheel.attach.y;
+    let body_rotation = body.orientation;
+    let (body_position, body_center_of_gravity) = (body.position, body.cog);
+    let faces = move |segment_start: DVec3, segment_end: DVec3| {
+        let ray_start_body = body_rotation
+            .inverse()
+            .mul_vec3((segment_start - body_position).as_vec3())
+            + body_center_of_gravity;
+        if (ray_start_body.y - front_axle_y).abs() > 0.01 || segment_end.x >= segment_start.x {
             return None;
         }
-        let t = (x0 - a.x) / (b.x - a.x);
-        (0.0..=1.0).contains(&t).then_some((t, Vec3::X))
+        let hit_fraction = (face_x - segment_start.x) / (segment_end.x - segment_start.x);
+        (0.0..=1.0)
+            .contains(&hit_fraction)
+            .then_some((hit_fraction, Vec3::X))
     };
-    let mut want = rb.clone();
-    rb.side_rays(&faces);
-    assert!(rb.velocity.x > -0.3, "no bounce");
+    let mut expected_body = body.clone();
+    body.side_rays(&faces);
+    assert!(body.velocity.x > -0.3, "no bounce");
     // the same impulse at the right-hand point
-    let outer = left.attach.x.abs() + left.lever.abs();
-    let r = rot.mul_vec3(Vec3::new(outer, left.attach.y, 0.0) - cog);
-    let v = want.velocity + rot.mul_vec3(want.omega).cross(r);
-    let j = 2.0 * -v.dot(Vec3::X) / want.inv_mass_at(r, Vec3::X);
-    want.apply_impulse(r, Vec3::X * j);
+    let impulse_point_x = left_wheel.attach.x.abs() + left_wheel.lever.abs();
+    let impulse_offset_world = body_rotation
+        .mul_vec3(Vec3::new(impulse_point_x, left_wheel.attach.y, 0.0) - body_center_of_gravity);
+    let contact_velocity = expected_body.velocity
+        + body_rotation
+            .mul_vec3(expected_body.omega)
+            .cross(impulse_offset_world);
+    let impulse_magnitude = 2.0 * -contact_velocity.dot(Vec3::X)
+        / expected_body.inv_mass_at(impulse_offset_world, Vec3::X);
+    expected_body.apply_impulse(impulse_offset_world, Vec3::X * impulse_magnitude);
     assert!(
-        (rb.omega - want.omega).length() < 1e-6,
+        (body.omega - expected_body.omega).length() < 1e-6,
         "{:?} against {:?}",
-        rb.omega,
-        want.omega
+        body.omega,
+        expected_body.omega
     );
 }

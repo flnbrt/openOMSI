@@ -386,21 +386,30 @@ fn find_face(is_wall: &dyn Fn(DVec2) -> bool, hub2: DVec2, dir: Vec2, d: f32) ->
     WallFace { point, normal }
 }
 
-/// The tyre's force on the wheel and its static part, for a tyre whose ground lies `touch` over
-/// the wheel's unloaded place (`None`: nothing under it); a wheel that cannot reach the ground at
-/// full droop hangs in the air.
-pub(super) fn tyre_force(w: &RigidWheel, touch: Option<f32>, h: f32) -> (f32, f32) {
-    match touch {
-        Some(t) if t >= -DROOP - 0.05 => {
-            let pen = t - w.compression;
-            let closing = w
+/// The tyre's force on the wheel and its static part, for ground `ground_compression`
+/// above the wheel's unloaded place (`None`: nothing under it). A wheel that cannot reach
+/// the ground at full droop hangs in the air.
+pub(super) fn tyre_force(
+    wheel: &RigidWheel,
+    ground_compression: Option<f32>,
+    substep_dt: f32,
+) -> (f32, f32) {
+    match ground_compression {
+        Some(compression) if compression >= -DROOP - 0.05 => {
+            let tyre_deflection = compression - wheel.compression;
+            let closing_speed = wheel
                 .touch
-                .map(|p| ((t - p) / h).clamp(-3.0, 3.0))
+                .map(|previous_compression| {
+                    ((compression - previous_compression) / substep_dt).clamp(-3.0, 3.0)
+                })
                 .unwrap_or(0.0)
-                - w.compression_rate;
-            let s = w.tyre_k * pen + w.rest_load;
-            if s > 0.0 {
-                ((s + w.tyre_c * closing).clamp(0.0, w.max_force * 3.0), s)
+                - wheel.compression_rate;
+            let static_force = wheel.tyre_k * tyre_deflection + wheel.rest_load;
+            if static_force > 0.0 {
+                (
+                    (static_force + wheel.tyre_c * closing_speed).clamp(0.0, wheel.max_force * 3.0),
+                    static_force,
+                )
             } else {
                 (0.0, 0.0)
             }
