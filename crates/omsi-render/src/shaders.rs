@@ -229,7 +229,7 @@ mod tests {
         assert_eq!(from_parts, compiled, "the part list must assemble ENHANCED");
         assert_eq!(
             (from_parts.len(), fnv1a(&from_parts)),
-            (160376, 5244561427127488612)
+            (160403, 4136392700309781484)
         );
     }
 
@@ -410,6 +410,8 @@ mod tests {
     /// And without `roof_dry`, which only ever returned 0.
     /// And no rain on the traffic's panes under a snow cover, `glass_water` left out there.
     /// And a roof hatch's drops moved by the airstream alone, not by their weight (#3490).
+    /// And the GLASS and WEATHER_GLASS overrides: no glass code in the opaque pipelines, no
+    /// pane rain nor condensation in the dry panes' slot.
     /// (with Unix line ends: a Windows checkout may turn the parts' into CRLF, as it did the
     /// single files', and the 0.2.31 release's Windows test failed on that alone)
     #[test]
@@ -418,10 +420,10 @@ mod tests {
             super::SCENE.replace("\r\n", "\n"),
             super::ENHANCED.replace("\r\n", "\n"),
         );
-        assert_eq!((scene.len(), fnv1a(&scene)), (184376, 5654556838788167077));
+        assert_eq!((scene.len(), fnv1a(&scene)), (184642, 1296336870838104587));
         assert_eq!(
             (enhanced.len(), fnv1a(&enhanced)),
-            (160376, 5244561427127488612)
+            (160403, 4136392700309781484)
         );
     }
 }
