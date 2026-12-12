@@ -3653,3 +3653,5 @@
 "The mirror panels in the cab (Ctrl+M) appear only while an indicator flashes: the left one shows the left mirror, the right one the right mirror, the hazard lights all of them": "Панелі дзеркал у кабіні (Ctrl+M) з'являються лише тоді, коли блимає покажчик повороту: лівий показує ліве дзеркало, правий — праве, аварійка — усі"
 "No auto announce": "Без автооголошень"
 "This bus's IBIS has no forward key, so the arrival announcements stay silent on it.": "IBIS цього автобуса не має клавіші «вперед», тому оголошення зупинок у ньому мовчать."
+
+"Sync sunrise and sunset with METAR": "Синхронізувати схід і захід сонця з METAR"

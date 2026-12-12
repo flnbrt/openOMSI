@@ -4706,3 +4706,5 @@
 "The mirror panels in the cab (Ctrl+M) appear only while an indicator flashes: the left one shows the left mirror, the right one the right mirror, the hazard lights all of them": "Панели ретровизора у кабини (Ctrl+M) појављују се само док трепће показивач правца: леви приказује леви ретровизор, десни десни, сва четири жмигавца све"
 "No auto announce": "Без аутоматских најава"
 "This bus's IBIS has no forward key, so the arrival announcements stay silent on it.": "IBIS овог аутобуса нема тастер напред, па најаве доласка у њему ћуте."
+
+"Sync sunrise and sunset with METAR": "Синхронизуј излазак и залазак сунца са METAR"

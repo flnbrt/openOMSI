@@ -4708,3 +4708,5 @@
 "The mirror panels in the cab (Ctrl+M) appear only while an indicator flashes: the left one shows the left mirror, the right one the right mirror, the hazard lights all of them": "Os painéis dos espelhos na cabine (Ctrl+M) só aparecem enquanto uma seta pisca: a esquerda mostra o espelho esquerdo, a direita o direito, o pisca-alerta todos"
 "No auto announce": "Sem anúncios automáticos"
 "This bus's IBIS has no forward key, so the arrival announcements stay silent on it.": "O IBIS deste ônibus não tem tecla de avançar, então os anúncios de chegada ficam em silêncio."
+
+"Sync sunrise and sunset with METAR": "Sincronizar nascer e pôr do sol com METAR"
