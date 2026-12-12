@@ -140,6 +140,11 @@ describe historical releases and do not apply to current builds.
   60 and 120 fps and to ignore everything only the realistic model reads (surface, wind, air);
   what is known and still open about the original model is in
   [docs/PHYSICS_MODES.md](docs/PHYSICS_MODES.md).
+- **Enhanced: the bus's windows cost less to draw in dry weather**: the rain on the traffic's
+  windows and the condensation on the bus's own panes were compiled into every pane's shading,
+  even when there was neither, and their code alone slowed the windows down. Dry and clear, the
+  panes now take a shading without it: on an Apple M4 Pro, the driver's view draws about 6 %
+  faster by day and at night; rain and the Vanilla modes are unchanged.
 - **Realistic road physics: a braking bus no longer dips too far**: the
   tyres' pull already pitches the body about the centre of gravity's height over the road; the
   wheels' drive and brake torques were added on top, as Omsi.exe does, and a braking bus dipped
@@ -157,11 +162,23 @@ describe historical releases and do not apply to current builds.
   level and settles as it does with the brakes off and as in Omsi.exe, whose standing state keeps
   the body's roll and pitch. A braked bus is now held by its tyres alone, so it no longer keeps
   swaying faintly at a stop, and with its wheels straight it does not creep.
+- **A standing bus with its brakes on no longer creeps with its wheels turned, on ice or on a
+  crossfall**: with its front wheels at full lock it crept a few millimetres a minute down a
+  grade and turned as it went, and on ice (Realistic road physics) up to a metre an hour with its
+  wheels straight. With Realistic road physics off, a braked bus that stands is now held as a
+  whole, as in Omsi.exe; with it on, each braked tyre holds on to its point of the road on the
+  spring of its tread. A bus whose brakes or tyres cannot hold it still slides, and one still
+  sliding sideways is not held until it has stopped. With Realistic road physics off, the roll
+  after kneeling settles about a second and a half later than before, as no tyre holds the
+  standing bus sideways (6.7 s against 5.0 s for the NL202's values).
 - **An audio device that drops out for a moment no longer floods the log, and the sound
   comes back**: an error the device repeats is written once with a count every few seconds
   instead of thousands of times a second, a burst of them opens the output again, and while
   the device is not back yet it is tried again, less and less often
   ([#4598](https://github.com/openOMSI-org/openOMSI/issues/4598)).
+- **Roads and buildings near the bus no longer stay blurred for the rest of a drive**: nearby
+  scenery can regain detail from far textures, temporary uploads are retried, and reduced
+  vehicle textures can regain resolution when memory permits ([#4002](https://github.com/openOMSI-org/openOMSI/issues/4002)).
 - **Blank lines in `registrations.txt` now give a blank number plate**: a whitespace-only line
   is a selectable empty plate in the vehicle menu and leaves a free-registration vehicle's
   plate empty, as in OMSI
@@ -170,6 +187,10 @@ describe historical releases and do not apply to current builds.
   no longer resets the head to straight ahead after getting up, so a cab adjusted with the
   mouse stays as the player left it
   ([#3922](https://github.com/openOMSI-org/openOMSI/issues/3922)).
+- **Road markings stay seen far down the road with a low anisotropic setting**: a road surface
+  samples its texture up to two mip levels sharper than the picture asks for, standing in for
+  the anisotropic taps a 4x (or lower) setting misses, so a map's painted lane lines keep their
+  contrast where they mipped into the asphalt; 16x filtering is unchanged.
 - **AI cars no longer stand in the middle of a junction at a map's short stop-line stub**: a
   second stop line of a crossing object only holds a car when there is room to drive up to it,
   so a stub of a fraction of a metre tagged with another movement's light no longer stops

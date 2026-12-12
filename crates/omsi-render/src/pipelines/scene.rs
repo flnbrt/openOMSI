@@ -19,7 +19,20 @@ pub(crate) struct SceneBase {
     layout: wgpu::PipelineLayout,
     pub vertex_layout: wgpu::VertexBufferLayout<'static>,
     bias: i32,
+    /// The mip bias a road surface samples its texture with, from the player's anisotropic
+    /// setting (`road_mip_bias`).
+    road_mip_bias: f64,
     pub(crate) trees: &'static [(&'static str, f64)],
+}
+
+/// The mip bias a road surface samples its texture with, from the player's anisotropic
+/// setting: 0 at 16x, one level sharper for each halving, held at two levels (4x). Thin lane
+/// paint in a road's texture is what a low setting mips into the asphalt first (see
+/// `road_mip_bias` in `shaders/scene/02_bindings.wgsl`); the sharper level stands in for the
+/// anisotropic taps the hardware would take at 16x. 16x itself is left alone.
+pub(crate) fn road_mip_bias(anisotropy: u16) -> f64 {
+    let missing = 16.0f64 / f64::from(anisotropy.clamp(1, 16));
+    -(missing.log2().min(2.0))
 }
 
 /// The ground albedo picture's format (see `fs_ground`): sRGB, so that the layers blend as light.
@@ -107,9 +120,8 @@ impl SceneBase {
     pub(crate) fn new(
         device: &wgpu::Device,
         omit_enhanced: bool,
-        detailed_trees: bool,
         adapter_name: &str,
-        classic_only: bool,
+        options: &RenderOptions,
     ) -> SceneBase {
         // DX12 expands the shared vertex helper while retaining the packed interface.
         log::info!("renderer: compiling the scene shaders");
@@ -147,7 +159,7 @@ impl SceneBase {
         } else {
             source
         };
-        let source = if classic_only {
+        let source = if options.classic_only {
             source.replace(
                 "const CLASSIC_PBR_ENABLED: bool = true;",
                 "const CLASSIC_PBR_ENABLED: bool = false;",
@@ -234,7 +246,10 @@ impl SceneBase {
             layout,
             vertex_layout,
             bias,
-            trees: if detailed_trees && !GL_BACKEND.load(std::sync::atomic::Ordering::Relaxed) {
+            road_mip_bias: road_mip_bias(options.anisotropy),
+            trees: if options.detailed_trees
+                && !GL_BACKEND.load(std::sync::atomic::Ordering::Relaxed)
+            {
                 &[("DETAILED_TREES", 1.0)]
             } else {
                 &[]
@@ -259,6 +274,7 @@ impl SceneBase {
         samples: u32,
         surfaces: bool,
         film: bool,
+        weather_glass: bool,
     ) -> wgpu::RenderPipeline {
         let use_alpha_to_coverage = alpha_to_coverage && samples > 1;
         let opaque = blend.is_none()
@@ -272,6 +288,7 @@ impl SceneBase {
                 if use_alpha_to_coverage { 1.0 } else { 0.0 },
             ),
             ("TERRAIN_PAINT", if terrain_paint { 1.0 } else { 0.0 }),
+            ("ROAD_MIP_BIAS", self.road_mip_bias),
         ]
         .into_iter()
         // only when off (they default to on): wgpu's GL program cache keys on the constants in
@@ -280,6 +297,12 @@ impl SceneBase {
         .chain((!dirt).then_some(("DIRT", 0.0)))
         .chain(film.then_some(("FILM", 1.0)))
         .chain(opaque.then_some(("OPAQUE_SCENE", 1.0)))
+        // (not on GL: its opaque and blended pipelines share one program there, see above)
+        .chain(
+            (blend.is_none() && !GL_BACKEND.load(std::sync::atomic::Ordering::Relaxed))
+                .then_some(("GLASS", 0.0)),
+        )
+        .chain((!weather_glass).then_some(("WEATHER_GLASS", 0.0)))
         .chain(self.trees.iter().copied())
         .collect();
         if crate::gl_backend() {
@@ -465,9 +488,10 @@ impl SceneBase {
         film: bool,
     ) -> wgpu::RenderPipeline {
         let kind = pipe_kind(index as u8);
+        let dry = dry_glass_slot(index as u8);
         let (no_pbr, dirt, cull, surface) = (
             index & PIPE_PLAIN as usize != 0,
-            index & PIPE_DIRT as usize != 0,
+            index & PIPE_DIRT as usize != 0 || dry,
             index & 2 != 0,
             index & 1 != 0,
         );
@@ -493,6 +517,7 @@ impl SceneBase {
             samples,
             surfaces,
             film,
+            !dry,
         )
     }
 }
@@ -766,3 +791,22 @@ fn depth_pipeline(
 #[cfg(test)]
 #[path = "scene_constants_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod road_mip_bias_tests {
+    /// A road's thin lane paint is what a low anisotropic setting mips into the asphalt first:
+    /// the surface shader samples one mip level sharper for each halving of the setting, held
+    /// at two, and nothing at 16x (where the hardware's own taps keep the paint).
+    #[test]
+    fn the_missing_anisotropic_taps_are_replaced_by_two_mip_levels_at_most() {
+        use super::road_mip_bias;
+        assert_eq!(road_mip_bias(16), 0.0);
+        assert_eq!(road_mip_bias(8), -1.0);
+        assert_eq!(road_mip_bias(4), -2.0);
+        assert_eq!(road_mip_bias(2), -2.0);
+        assert_eq!(road_mip_bias(1), -2.0);
+        // (a value outside the setting's range is held to it, never sharpened past 4x)
+        assert_eq!(road_mip_bias(32), 0.0);
+        assert_eq!(road_mip_bias(0), -2.0);
+    }
+}

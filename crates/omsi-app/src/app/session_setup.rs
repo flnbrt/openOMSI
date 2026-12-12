@@ -198,6 +198,7 @@ impl SessionSetup {
             match traffic::Traffic::new(&args.root, w, args.traffic) {
                 Ok(mut t) => {
                     t.lights_only = !populated;
+                    t.trolley_source = Some(crate::trolley_net::Source::new(args));
                     t.no_timetable_buses = args.no_timetable_buses;
                     t.drive_through_parked = args.ai_drive_through_parked;
                     if let Some(seed) = lan_seed {

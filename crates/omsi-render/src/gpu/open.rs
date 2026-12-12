@@ -175,8 +175,8 @@ impl Renderer {
             std::sync::atomic::Ordering::Relaxed,
         );
         let options = gpu_memory::lighter_picture(&info, vram, options);
-        // Temporal upscaling (DirectX 12 or Vulkan, DLSS an NVIDIA RTX card too; MetalFX on
-        // Metal) replaces the MSAA. DLSS on Vulkan starts Streamline now: the device is made with its extensions.
+        // Temporal upscaling replaces MSAA. DLSS on Vulkan starts Streamline now so the
+        // device can be made with the runtime's required extensions.
         let temporal = upscaler_device::usable(options.temporal, &info);
         let (temporal, dlss_extensions) =
             upscaler_device::dlss_vulkan(temporal, &adapter, &info, surface.is_some());
@@ -949,13 +949,7 @@ impl Renderer {
                 "renderer: the enhanced graphics take more textures than OpenGL has units for on {adapter_name}; drawing vanilla+"
             );
         }
-        let scene = scene::SceneBase::new(
-            &device,
-            leave_out_enhanced,
-            options.detailed_trees,
-            &adapter_name,
-            options.classic_only,
-        );
+        let scene = scene::SceneBase::new(&device, leave_out_enhanced, &adapter_name, &options);
         let hdr_format = wgpu::TextureFormat::Rgba16Float;
         let (shadows, options) = build_shadow_maps(&device, &scene, options, leave_out_enhanced);
         let defaults = defaults::build(&device, &queue, options.anisotropy);
