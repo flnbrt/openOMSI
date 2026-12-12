@@ -1022,15 +1022,7 @@ impl Renderer {
         };
         let gpu_timers = GpuTimers::for_views(&device, !leave_out_enhanced);
         // GLES cannot reliably read the depth buffer (the same limitation as SSAO).
-        let puddles = passes::reflections_wanted(&options).then(|| {
-            puddles::Pipelines::new(
-                &device,
-                &scene.shader,
-                &scene.camera_layout,
-                &scene.material_layout,
-                !leave_out_enhanced,
-            )
-        });
+        let puddles = build_puddle_pipelines(&device, &scene, &options, !leave_out_enhanced);
         let rt = options.ray_tracing.then(|| rt::RayTracer::new(&device));
         let cookie_atlas = cookies::CookieAtlas::new();
         report(4);
@@ -1333,4 +1325,21 @@ fn new_gpu_errors(errors: pipelines::errors::ErrorFlags) -> GpuErrors {
         refused_submits: errors.refused_submits,
         rejected: Default::default(),
     }
+}
+
+fn build_puddle_pipelines(
+    device: &wgpu::Device,
+    scene: &pipelines::scene::SceneBase,
+    options: &RenderOptions,
+    enhanced: bool,
+) -> Option<puddles::Pipelines> {
+    pipelines::passes::reflections_wanted(options).then(|| {
+        puddles::Pipelines::new(
+            device,
+            &scene.shader,
+            &scene.camera_layout,
+            &scene.material_layout,
+            enhanced,
+        )
+    })
 }

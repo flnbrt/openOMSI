@@ -204,8 +204,12 @@ impl SessionSetup {
                         t.set_lan_seed(seed);
                     }
                     if args.traffic > 0 {
-                        let centers: Vec<glam::DVec3> = self.player.as_ref()
-                            .map(|player| player.vehicle.position).into_iter().collect();
+                        let centers: Vec<glam::DVec3> = self
+                            .player
+                            .as_ref()
+                            .map(|player| player.vehicle.position)
+                            .into_iter()
+                            .collect();
                         t.precache_random(w, renderer, scene, &centers, &mut self.texture_cut_at);
                     }
                     t.day_time = parse_time(&args.time);

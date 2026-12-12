@@ -34,4 +34,3 @@ fn pack_scene_varyings(v: FsIn) -> VsOut {
 fn unpack_scene_varyings(v: SceneInput) -> FsIn {
     return FsIn(v.clip, v.world, v.normal, v.uv, v.params, v.params2, v.spec_sun, v.spec_sky, v.env_uv, v.wipe_uv, v.spot_diffuse, v.spot_ambient, v.local);
 }
-
