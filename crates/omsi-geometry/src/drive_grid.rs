@@ -674,7 +674,7 @@ fn bucket(
             }
         }
     }
-    for cell_offset in 0..n * cells_per_axis {
+    for cell_offset in 0..cells_per_axis * cells_per_axis {
         cell_starts[cell_offset + 1] += cell_starts[cell_offset];
     }
     let mut write_offsets = cell_starts.clone();
