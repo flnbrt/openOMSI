@@ -9478,3 +9478,99 @@ _version: 2
 "Sync sunrise and sunset with METAR":
   en: "Sync sunrise and sunset with METAR"
 
+
+"Applying graphics settings":
+  en: "Applying graphics settings"
+
+
+"Building graphics pipelines":
+  en: "Building graphics pipelines"
+
+
+"Building lighting and scene resources":
+  en: "Building lighting and scene resources"
+
+
+"Building post-processing pipelines":
+  en: "Building post-processing pipelines"
+
+
+"Building presentation pipelines":
+  en: "Building presentation pipelines"
+
+
+"Building scene pipelines":
+  en: "Building scene pipelines"
+
+
+"Compiling shaders":
+  en: "Compiling shaders"
+
+
+"Detecting graphics adapters":
+  en: "Detecting graphics adapters"
+
+
+"Finishing the session":
+  en: "Finishing the session"
+
+
+"Initializing engine":
+  en: "Initializing engine"
+
+
+"Loading map":
+  en: "Loading map"
+
+
+"Loading map tiles":
+  en: "Loading map tiles"
+
+
+"Loading room":
+  en: "Loading room"
+
+
+"Loading the player's vehicle and audio":
+  en: "Loading the player's vehicle and audio"
+
+
+"Loading the saved vehicles":
+  en: "Loading the saved vehicles"
+
+
+"Loading traffic":
+  en: "Loading traffic"
+
+
+"Opening map":
+  en: "Opening map"
+
+
+"Preparing map scenery":
+  en: "Preparing map scenery"
+
+
+"Preparing passengers and navigation":
+  en: "Preparing passengers and navigation"
+
+
+"Preparing the session":
+  en: "Preparing the session"
+
+
+"Preparing the timetable":
+  en: "Preparing the timetable"
+
+
+"Restoring the game window":
+  en: "Restoring the game window"
+
+
+"Updating graphics pipelines":
+  en: "Updating graphics pipelines"
+
+
+"Validating graphics pipelines":
+  en: "Validating graphics pipelines"
+
