@@ -638,6 +638,9 @@ pub struct RigidBody {
     /// the grip of all its tyres and no wheel spins or locks - or sliding, each tyre giving
     /// at most its own grip until the sideways speed at every tyre is under 0.1 m/s again.
     pub holding: bool,
+    /// Whether OMSI 2's model held the body standing in its last substep (`stand`): Omsi.exe's
+    /// third state of `+0x1d8`, in which its side ray bounces nothing (0x7e29b9).
+    pub stood: bool,
     pub rolling_resistance: f32,
     /// Body-frame acceleration of the last step (m/s²), for `A_Trans_*`.
     pub accel_body: Vec3,

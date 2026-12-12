@@ -185,6 +185,30 @@ fn the_side_ray_bounces_a_bus_off_a_face_on_its_right() {
     }
 }
 
+/// While OMSI 2's model holds the body standing as a whole (`stand`, Omsi.exe's state 2 of
+/// `+0x1d8`), the side ray bounces nothing (0x7e29b9); once it no longer stands, it does.
+#[test]
+fn the_side_ray_bounces_nothing_while_the_body_stands() {
+    let flat = road(1e9, 0.0);
+    let mut rb = RigidBody::from_definition(&bus(), &[]);
+    rb.place(DVec3::ZERO, 0.0);
+    run(&mut rb, 2.0, 0.0, 0.0, &flat);
+    let w = rb.wheels.iter().find(|w| w.attach.x > 0.0).unwrap();
+    let x0 = w.attach.x.abs() as f64 + 0.25 * w.lever.abs() as f64;
+    for (stood, bounce) in [(true, false), (false, true)] {
+        let mut rb = rb.clone();
+        rb.velocity.x = 0.3;
+        rb.stood = stood;
+        rb.side_rays(&face_at(x0));
+        assert_eq!(
+            rb.velocity.x != 0.3,
+            bounce,
+            "standing {stood}: {}",
+            rb.velocity.x
+        );
+    }
+}
+
 /// Omsi.exe's bounce acts at `achse_maxwidth` / 2 on the right whichever wheel's ray met the
 /// face (0x7e2722 - 0x7e275b, used unchanged by the impulse at 0x7e29d8): a left wheel's
 /// bounce (turning left, where a face on its left passes the angle test) turns the bus as one

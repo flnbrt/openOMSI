@@ -152,6 +152,7 @@ impl RigidBody {
             inv_min_turn_radius,
             body_freq,
             holding: true,
+            stood: false,
             // `[rollwiderstand]` as the file gives it, nothing without one: Omsi.exe's
             // LoadFromFile (0x7cb3f4) leaves it at 0 unless the file sets it, and its
             // physics (0x7e2574) shares just that over the wheels with the brake force (the
@@ -189,6 +190,7 @@ impl RigidBody {
         self.position = origin + self.orientation.mul_vec3(self.cog).as_dvec3();
         self.velocity = Vec3::ZERO;
         self.omega = Vec3::ZERO;
+        self.stood = false;
         self.spawned_inside = None;
         for w in self.wheels.iter_mut() {
             w.compression = w.rest_compression().min(BUMP);
@@ -794,6 +796,7 @@ impl RigidBody {
                 .collect();
             // (OMSI 2's model holds a braked body that stands as a whole: see `stand`)
             let stands = self.stands(&contacts, &standing, outer, rot);
+            self.stood = stands;
             let hold = |axis: Vec3, mass: f32, cap: &dyn Fn(&Contact) -> f32| -> Vec<f32> {
                 let need = -outer.dot(axis) - self.velocity.dot(axis) * mass / h;
                 let total: f32 = standing.iter().map(|&k| cap(&contacts[k])).sum();

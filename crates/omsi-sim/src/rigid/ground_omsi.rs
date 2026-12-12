@@ -184,7 +184,8 @@ impl RigidBody {
                 Vec3::new(-1.0 / self.kappa, w.attach.y - self.rot_pnt_long, 0.0).normalize()
             };
             let angle = inv.mul_vec3(n).dot(u).clamp(-1.0, 1.0).acos();
-            if closing > 0.0 && angle < 0.26 * (-v.length() / 5.0).exp() {
+            // (not while the body stands, held as a whole: Omsi.exe's state 2, 0x7e29b9)
+            if closing > 0.0 && angle < 0.26 * (-v.length() / 5.0).exp() && !self.stood {
                 let j = 2.0 * closing / self.inv_mass_at(r, n);
                 self.apply_impulse(r, n * j);
                 // (and the tyres slide until they hold again, 0x7e29e7: the bounce's
