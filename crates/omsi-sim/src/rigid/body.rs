@@ -1005,7 +1005,6 @@ impl RigidBody {
         }
     }
 
-    /// The tyres' hold across, solved over the substep with everything else that pushes the
     fn drive_pitch(&self, long_sum: f32, body_fwd: Vec3) -> f32 {
         // Driving and braking pitch the body by the tyres' pull at their patches, a lever
         // of the centre of gravity's height over the road. Omsi.exe adds the wheels'
@@ -1023,7 +1022,7 @@ impl RigidBody {
         }
     }
 
-    /// body; returns the force and the torque with it.
+    /// The tyres' hold across, solved with all other forces; returns force and torque.
     #[allow(clippy::too_many_arguments)]
     fn hold_across(
         &mut self,
